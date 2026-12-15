@@ -13,8 +13,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_driver_version_check/is_driver_version_check.dart'
-    show TakeNonce;
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_format/is_logbook_format.dart'
     show
@@ -22,11 +20,15 @@ import 'package:is_logbook_format/is_logbook_format.dart'
         RefusalWithoutDetail,
         RefusedHole,
         RefusedWithoutDetail,
+        SenderWritableKind,
+        TakeNonce,
         WriteRefusal;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 
+export 'src/driver_process_entries.dart';
+
 /// An entry to write: its kind and its body, after the logbook's header.
-typedef EntryToWrite = ({Kind kind, Uint8List body});
+typedef EntryToWrite = ({SenderWritableKind kind, Uint8List body});
 
 /// Reads and writes the airlock's decision, take and outcome entries for one
 /// driver unit. Its implementation knows their bodies and which unit this
@@ -184,7 +186,7 @@ final class ReadInterrupted extends TakeLoopProblem {
 /// Writes one entry, as [LogbookWriter.write] does: a failure is answered
 /// as [WriteFailed] or [Unanswered], never thrown.
 typedef WritesEntry = Future<WriteResult> Function(
-  Kind kind,
+  SenderWritableKind kind,
   List<int> body, {
   ObjectId? previous,
 });
@@ -267,9 +269,10 @@ final class _Chain<A> {
 ///   allow is extended.
 /// - refused for a hole in the chain: sent again the same way, but only
 ///   for [giveUpOnHoleAfter] of waits, then reported as
-///   [HoleNotHealed]. The hole is another entry whose bytes are lost, and
-///   it heals when that entry's writer sends them again: a send of the
-///   lost bytes themselves heals, and is never refused for a hole.
+///   [HoleNotHealed]. The hole is another entry whose stored bytes were
+///   lost, as by disk damage, and it heals when anyone holding them, such
+///   as a backup, sends them again: a send of the lost bytes themselves
+///   heals, and is never refused for a hole.
 /// - refused for any other reason: reported as [TakeRefused], and not sent
 ///   again.
 ///
@@ -314,8 +317,8 @@ final class DriverUnitTakeLoop<A, O extends Object> {
 
   /// How long one take refused for a hole is sent again, counted in the
   /// waits that followed a hole: the last is shortened to end on the limit.
-  /// A hole heals only when its writer resends the missing bytes, which may
-  /// never happen. An outcome is sent again with no limit.
+  /// A hole heals only when someone resends the lost bytes, which may never
+  /// happen. An outcome is sent again with no limit.
   final Duration giveUpOnHoleAfter;
 
   /// Chains not yet closed, by decision. A chain is dropped as it closes,

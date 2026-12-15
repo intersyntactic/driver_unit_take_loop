@@ -6,8 +6,6 @@ import 'dart:typed_data';
 import 'package:checked_json/checked_json.dart' show JsonValue;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_driver_version_check/is_driver_version_check.dart'
-    show TakeNonce;
 import 'package:is_logbook/is_logbook.dart';
 import 'package:is_logbook/service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
@@ -17,14 +15,19 @@ import 'package:is_logbook_format/is_logbook_format.dart'
         RefusalWithoutDetail,
         RefusedHole,
         RefusedKindForUser,
-        RefusedWithoutDetail;
+        RefusedWithoutDetail,
+        SenderWritableKind,
+        TakeNonce,
+        UserId;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:test/test.dart';
 
 Uint8List bytesOf(String s) => utf8.encode(s);
 
 final decisionKind = Kind.parse('decision')!;
-final takeKind = Kind.parse('take')!;
+// A plain kind standing in for a take: the logbook's own `take` kind checks
+// the taker's driver process, which these tests don't run.
+final takeKind = Kind.parse('claim')!;
 final outcomeKind = Kind.parse('outcome')!;
 final servingKind = Kind.parse('serving')!;
 
@@ -128,10 +131,10 @@ void main() {
       // decision itself when the airlock ends it untaken.
       SenderTable.parse(
         bytesOf(
-          '$me decision take outcome serving\n'
+          '$me decision claim outcome serving\n'
           'reads: $me *\n'
-          'extends: take decision\n'
-          'extends: outcome decision take\n',
+          'extends: claim decision\n'
+          'extends: outcome decision claim\n',
         ),
       ),
       File('${dir.path}/w.sock'),
@@ -150,7 +153,11 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  Future<ObjectId> record(Kind kind, String body, [ObjectId? previous]) async =>
+  Future<ObjectId> record(
+    SenderWritableKind kind,
+    String body, [
+    ObjectId? previous,
+  ]) async =>
       switch (await writer.write(kind, bytesOf(body), previous: previous)) {
         Written(:final entry) => entry,
         final other => throw StateError('$other'),
@@ -601,7 +608,7 @@ void main() {
           if (kind == outcomeKind) {
             outcomes++;
             return WriteResult.refused(
-              RefusedKindForUser.forUid(outcomeKind, 0)!,
+              RefusedKindForUser(outcomeKind, UserId.parse(0)!),
             );
           }
           return writer.write(kind, body, previous: previous);
@@ -932,8 +939,9 @@ void main() {
           subscribed = true;
           return reader.subscribe(kinds: kinds, from: from);
         },
-        write: (kind, body, {previous}) async =>
-            WriteResult.refused(RefusedKindForUser.forUid(servingKind, 0)!),
+        write: (kind, body, {previous}) async => WriteResult.refused(
+          RefusedKindForUser(servingKind, UserId.parse(0)!),
+        ),
         perform: (_) async => Ran('never'),
         wait: noWait,
         onProblem: (_) {},
@@ -1059,7 +1067,7 @@ void main() {
             servingSent = true;
             await answer.future;
             return WriteResult.refused(
-              RefusedKindForUser.forUid(servingKind, 0)!,
+              RefusedKindForUser(servingKind, UserId.parse(0)!),
             );
           },
           perform: (_) async => Ran('never'),

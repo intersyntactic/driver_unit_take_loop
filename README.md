@@ -51,7 +51,9 @@ saying this driver process serves the driver, which decisions are allows to
 this unit's driver, what this unit's take says, whether a take is this
 unit's, whether an action only reads, and how an outcome is written. It
 decides which driver unit "this unit" is; the loop only ever compares
-nonces. Each driver writes its own, from is_airlock_api's types.
+nonces. Each driver writes its own. The serving and stopped bodies come from
+this package's own types (`DriverProcessServing`, `DriverProcessStopped`),
+and the decision and take bodies from is_logbook_format.
 
 An `Exception` from `allowed` or `readTake` is reported as `EntryUnreadable`
 and the entry skipped, so an allow it can't read is never taken, and one bad
@@ -126,6 +128,7 @@ even if the earlier process finishes and its own outcome loses the tip.
 
 ## Status
 
-This package never depends on is_airlock_api: the bodies live in each
-driver's `ReadsAndWritesTakeEntries`. It is tested against a real
+This package doesn't depend on is_airlock_api. The driver-process entry
+types live here, and every other body lives in each driver's
+`ReadsAndWritesTakeEntries`. It is tested against a real
 is_logbook service with test bodies.

@@ -1,10 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- Breaking: the driver-process entry types moved here from is_airlock_api,
+  whose last version is 0.43.0: `WhyAnUntakenAllowEnded`, `UnitRun`,
+  `ServiceResult` (`KnownServiceResult` with `SystemdServiceResult`,
+  `UnrecognisedServiceResult`), `Driver` and its four cases, the program and
+  file driver name functions, `DriverProcessServing` and
+  `DriverProcessStopped`. Every driver writes these through this package, so
+  import them from `package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart`.
+  The bytes they write and read are unchanged. This package no longer
+  depends on is_airlock_api.
+- Breaking: moved to is_logbook_format ^0.9.0, is_logbook_client ^0.14.0
+  and is_outcome_vocabulary ^0.4.0. `EntryToWrite.kind` and `WritesEntry`'s
+  kind are now `SenderWritableKind`, and `TakeNonce` comes from
+  is_logbook_format. The dependency on is_driver_version_check is dropped:
+  it held only `TakeNonce`.
 - A take or an outcome refused for a `hole` in its chain is sent again after
-  a wait, where it was dropped as final: a hole heals when its writer
-  resends the missing bytes. An outcome is sent until the loop closes, since
+  a wait, where it was dropped as final: a hole, an entry whose stored bytes
+  were lost, heals when someone holding them resends them. An outcome is sent until the loop closes, since
   its action has run. A take is sent for `giveUpOnHoleAfter` of waits, a new
   constructor parameter, a day by default, then reported as `HoleNotHealed`.
 - The refusals sent again are named here (`taking-driver-process-alive` and
