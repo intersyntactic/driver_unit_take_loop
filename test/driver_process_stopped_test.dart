@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:is_airlock_api/is_airlock_api.dart' show DriverProcessStopped;
+import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
+    show DriverProcessStopped;
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_unit_take_loop/driver_process_stopped.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
