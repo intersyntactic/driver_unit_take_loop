@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Moved to is_program_request_vocabulary ^0.5.0, which renamed `ExecResult`
+  to `RunResult`. This package never names it, and the bytes written and
+  read are unchanged.
+
 ## 0.4.0
 
 - Breaking: the driver-process entry types moved here from is_airlock_api,
