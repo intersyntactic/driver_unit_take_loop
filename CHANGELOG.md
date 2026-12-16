@@ -5,6 +5,8 @@
 - Moved to is_program_request_vocabulary ^0.5.0, which renamed `ExecResult`
   to `RunResult`. This package never names it, and the bytes written and
   read are unchanged.
+- Moved to is_content_id ^0.2.1, and in development to is_logbook ^0.15.0,
+  test ^1.34.0 and is_lint_rules ^0.1.10 with `no_int_or_double_test_on_untyped`.
 
 ## 0.4.0
 
