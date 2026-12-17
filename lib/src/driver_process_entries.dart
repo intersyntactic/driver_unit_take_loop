@@ -6,9 +6,10 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show DriverHeadedBody, DriverName, Kind;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart'
     show NothingRan;
-import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart' show Suit;
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
+    show Suit;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
-    show ProgramName;
+    show ProgramName, ProgramsFolder;
 
 /// Why an allow no driver took ended without running: the only two ways
 /// the flight director may end one, by writing [outcome] as the first entry
@@ -295,7 +296,7 @@ sealed class DriverProcessServing {
   /// [json], the JSON after an entry's driver line naming [driver], read back
   /// strictly, its case chosen by [driver] alone: a [ProgramDriverProcessServing],
   /// which must list its installed programs (an empty list is the honest
-  /// "none"), when [driver] is a suit's program driver, and [OtherDriverProcessServing]
+  /// "none") and the folder it reads them from, when [driver] is a suit's program driver, and [OtherDriverProcessServing]
   /// otherwise. A key the case does not know, or a part that is not what it
   /// names, throws a [FormatException] naming the part.
   static DriverProcessServing fromJson(
@@ -309,10 +310,15 @@ sealed class DriverProcessServing {
       _exactly(field, json, const {'run'});
       return OtherDriverProcessServing._(driver, run);
     }
-    _exactly(field, json, const {'run', 'installedPrograms'});
+    _exactly(field, json, const {'run', 'installedPrograms', 'programsFolder'});
     return ProgramDriverProcessServing(
       suit: suit,
       run: run,
+      programsFolder:
+          ProgramsFolder.parse(json.string('programsFolder')) ??
+          (throw FormatException(
+            '$field.programsFolder: not an absolute programs folder',
+          )),
       installedPrograms: [
         for (final (i, name) in json.strings('installedPrograms').indexed)
           ProgramName.parse(name) ??
@@ -349,7 +355,8 @@ final class OtherDriverProcessServing extends DriverProcessServing {
 
 /// A process of [suit]'s program driver, and the programs its runner has
 /// installed, which trajectory_runner checks a trajectory's programs against
-/// before it starts. Its driver is [programDriverOf] [suit], written once, in
+/// before it starts, and the folder it reads them from, in which the flight
+/// director names the file each allowed run starts. Its driver is [programDriverOf] [suit], written once, in
 /// the entry's driver line, which the logbook accepts only from a user of
 /// that driver, so no driver can serve as another suit's.
 final class ProgramDriverProcessServing extends DriverProcessServing {
@@ -358,6 +365,7 @@ final class ProgramDriverProcessServing extends DriverProcessServing {
   ProgramDriverProcessServing({
     required this.suit,
     required this.run,
+    required this.programsFolder,
     required Iterable<ProgramName> installedPrograms,
   }) : installedPrograms = _onceEachByName(installedPrograms);
 
@@ -376,6 +384,9 @@ final class ProgramDriverProcessServing extends DriverProcessServing {
   /// Each installed program once, sorted by name.
   final List<ProgramName> installedPrograms;
 
+  /// The folder [installedPrograms] were read from.
+  final ProgramsFolder programsFolder;
+
   @override
   DriverName get driver => programDriverOf(suit);
 
@@ -383,6 +394,7 @@ final class ProgramDriverProcessServing extends DriverProcessServing {
   JsonObject toJson() => JsonObject.of({
     'run': run.id,
     'installedPrograms': [for (final p in installedPrograms) p.value],
+    'programsFolder': programsFolder.toJson(),
   });
 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0
+
+- Breaking: `ProgramDriverProcessServing` carries a required
+  `programsFolder`, the absolute folder its installed programs are read
+  from, as is_program_request_vocabulary ^0.7.1's `ProgramsFolder`; the
+  flight director names each allowed run's file in it. On the wire its
+  serving JSON is exactly `run`, `installedPrograms` and `programsFolder`,
+  so a 0.7.0 reader refuses a 0.8.0 entry and the reverse.
+
 ## 0.7.0
 
 - Breaking: moved to is_program_request_vocabulary ^0.7.0, whose
