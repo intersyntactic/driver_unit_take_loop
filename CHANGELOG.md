@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Breaking: moved to is_program_request_vocabulary ^0.7.0, whose
+  `ProgramName` this package's API exposes. `ProgramName.parse` now also
+  refuses a lone surrogate or a noncharacter, so such a name in a program
+  driver's `installedPrograms` is a `FormatException`, as any other invalid
+  name already was.
+
 ## 0.6.0
 
 - Breaking: moved to is_logbook_vocabulary ^0.11.0 and is_logbook_client
