@@ -4,7 +4,7 @@ description: >-
   driver unit, acts on each at most once per driver process, and records the
   outcome;
   and records that a driver process stopped, as its unit's stop hook.
-version: 0.6.0
+version: 0.7.0
 repository: https://github.com/intersyntactic/driver_unit_take_loop
 
 environment:
@@ -19,8 +19,8 @@ dependencies:
   is_logbook_client: ^0.16.0
   is_logbook_vocabulary: ^0.11.0
   is_outcome_vocabulary: ^0.5.0
-  is_pool_user_vocabulary: ^0.2.0
-  is_program_request_vocabulary: ^0.6.0
+  is_trajectory_os_user_vocabulary: ^0.3.0
+  is_program_request_vocabulary: ^0.7.0
 
 dev_dependencies:
   is_logbook: ^0.17.0
