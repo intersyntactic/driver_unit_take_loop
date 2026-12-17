@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.0
+
+- Breaking: moved to is_trajectory_os_user_vocabulary ^0.4.0, whose OS
+  user names start with an agency (`enspyr-suit-3`; `root` alone has
+  none). A suit's program and file drivers are named for their OS users,
+  `<agency>-program-driver-<suit>` and `<agency>-file-driver-<suit>`
+  (`<agency>-program-driver-root` on a one-user box), built and read by
+  that package. `ProgramDriver` and `FileDriver` hold a `ProgramDriverUser`
+  and a `FileDriverUser` in place of a `Suit` (`suit` reads it back), and
+  `ProgramDriverProcessServing` takes `user:` in place of `suit:`.
+  `programDriverOf`, `suitOfProgramDriver`, `fileDriverOf` and
+  `suitOfFileDriver` are gone: use `ProgramDriver(user).name` and
+  `ProgramDriver.named(name)?.suit`, and the file driver's the same. The
+  driver names on the wire change with infra's unit templates and sender
+  table.
+
 ## 0.8.0
 
 - Breaking: `ProgramDriverProcessServing` carries a required

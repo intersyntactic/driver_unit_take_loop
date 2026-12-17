@@ -7,7 +7,7 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart'
     show NothingRan;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
-    show Suit;
+    show FileDriverUser, ProgramDriverUser, Suit;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
     show ProgramName, ProgramsFolder;
 
@@ -137,37 +137,6 @@ final class UnrecognisedServiceResult extends ServiceResult {
   int get hashCode => wire.hashCode;
 }
 
-/// The driver that serves [suit]'s programs, as the sender table's
-/// `driver:` line names it. The flight director addresses a program action
-/// from the proposal's suit through this, never from an entry a driver
-/// wrote.
-DriverName programDriverOf(Suit suit) => DriverName.parse(
-  '$_programDriver${suit.name}',
-)!; // a suit's name is a driver name's letters
-
-/// The suit whose program driver [driver] is, by [programDriverOf] read back;
-/// null when [driver] is no suit's program driver.
-Suit? suitOfProgramDriver(DriverName driver) =>
-    driver.name.startsWith(_programDriver)
-    ? Suit.parse(driver.name.substring(_programDriver.length))
-    : null;
-
-const _programDriver = 'program-driver-';
-
-/// The driver that serves [suit]'s files, as [programDriverOf] serves
-/// its programs.
-DriverName fileDriverOf(Suit suit) => DriverName.parse(
-  '$_fileDriver${suit.name}',
-)!; // a suit's name is a driver name's letters
-
-/// The suit whose file driver [driver] is, by [fileDriverOf] read back; null when
-/// [driver] is no suit's file driver.
-Suit? suitOfFileDriver(DriverName driver) => driver.name.startsWith(_fileDriver)
-    ? Suit.parse(driver.name.substring(_fileDriver.length))
-    : null;
-
-const _fileDriver = 'file-driver-';
-
 /// A driver an allow is addressed to, by what it serves, so an
 /// allow's case fixes which kind of driver takes it. A driver's name is the OS
 /// user of the driver unit that serves it.
@@ -187,38 +156,52 @@ sealed class Driver {
   String toString() => name.name;
 }
 
-/// The driver that serves [suit]'s files: reads and writes.
+/// The driver that serves one suit's files, reads and writes, as its OS
+/// [user].
 final class FileDriver extends Driver {
-  const FileDriver(this.suit);
+  const FileDriver(this.user);
 
-  /// [name] as a file driver; null unless it is one ([fileDriverOf]).
-  static FileDriver? named(DriverName name) => switch (suitOfFileDriver(name)) {
-    final suit? => FileDriver(suit),
-    null => null,
-  };
-
-  final Suit suit;
-
-  @override
-  DriverName get name => fileDriverOf(suit);
-}
-
-/// The driver that serves [suit]'s programs: starts.
-final class ProgramDriver extends Driver {
-  const ProgramDriver(this.suit);
-
-  /// [name] as a program driver; null unless it is one ([programDriverOf]).
-  static ProgramDriver? named(DriverName name) =>
-      switch (suitOfProgramDriver(name)) {
-        final suit? => ProgramDriver(suit),
+  /// [name] as a file driver; null unless it is one.
+  static FileDriver? named(DriverName name) =>
+      switch (FileDriverUser.parse(name.name)) {
+        final user? => FileDriver(user),
         null => null,
       };
 
-  final Suit suit;
+  final FileDriverUser user;
+
+  /// The suit whose files it serves.
+  Suit get suit => user.suit;
 
   @override
-  DriverName get name => programDriverOf(suit);
+  DriverName get name => _driverNamed(user.name);
 }
+
+/// The driver that serves one suit's programs, starts, as its OS [user].
+/// The flight director addresses a program action from the proposal's
+/// suit through this, never from an entry a driver wrote.
+final class ProgramDriver extends Driver {
+  const ProgramDriver(this.user);
+
+  /// [name] as a program driver; null unless it is one.
+  static ProgramDriver? named(DriverName name) =>
+      switch (ProgramDriverUser.parse(name.name)) {
+        final user? => ProgramDriver(user),
+        null => null,
+      };
+
+  final ProgramDriverUser user;
+
+  /// The suit whose programs it starts.
+  Suit get suit => user.suit;
+
+  @override
+  DriverName get name => _driverNamed(user.name);
+}
+
+/// A driver user's [name] as the driver's name, which is the same text.
+DriverName _driverNamed(String name) =>
+    DriverName.parse(name)!; // a driver user's name is a driver name's letters
 
 /// The one driver that serves web requests and fetches, for every suit: one
 /// driver sends both, since a fetch is a GET that keeps its body.
@@ -307,14 +290,14 @@ sealed class DriverProcessServing {
     String field = 'serving',
   ]) => _at(field, () {
     final run = _runFromJson(json, field);
-    final suit = suitOfProgramDriver(driver);
-    if (suit == null) {
+    final user = ProgramDriver.named(driver)?.user;
+    if (user == null) {
       _exactly(field, json, const {'run'});
       return OtherDriverProcessServing._(driver, run);
     }
     _exactly(field, json, const {'run', 'installedPrograms', 'programsFolder'});
     return ProgramDriverProcessServing(
-      suit: suit,
+      user: user,
       run: run,
       programsFolder: ProgramsFolder.fromJson(json.value('programsFolder')),
       installedPrograms: [
@@ -337,7 +320,7 @@ final class OtherDriverProcessServing extends DriverProcessServing {
   /// [run] serving [driver]; null when [driver] is a suit's program driver, which
   /// only a [ProgramDriverProcessServing], with its installed programs, may serve.
   static OtherDriverProcessServing? of(DriverName driver, UnitRun run) =>
-      suitOfProgramDriver(driver) == null
+      ProgramDriver.named(driver) == null
       ? OtherDriverProcessServing._(driver, run)
       : null;
 
@@ -351,18 +334,18 @@ final class OtherDriverProcessServing extends DriverProcessServing {
   JsonObject toJson() => JsonObject.of({'run': run.id});
 }
 
-/// A process of [suit]'s program driver, the programs its runner has
+/// A process of a suit's program driver, running as [user], the programs its runner has
 /// installed, which trajectory_runner checks a trajectory's programs against
 /// before it starts, and the folder it reads them from, in which the flight
-/// director names the file each allowed run starts. Its driver is
-/// [programDriverOf] [suit], written once, in the entry's driver line, which
-/// the logbook accepts only from a user of that driver, so no driver can
-/// serve as another suit's.
+/// director names the file each allowed run starts. Its driver is named
+/// for [user], written once, in the entry's driver line, which the logbook
+/// accepts only from a user of that driver, so no driver can serve as
+/// another suit's.
 final class ProgramDriverProcessServing extends DriverProcessServing {
   /// [installedPrograms] kept once each, sorted by name, and frozen, so one
   /// set of programs is always written as the same bytes.
   ProgramDriverProcessServing({
-    required this.suit,
+    required this.user,
     required this.run,
     required this.programsFolder,
     required Iterable<ProgramName> installedPrograms,
@@ -375,7 +358,10 @@ final class ProgramDriverProcessServing extends DriverProcessServing {
     ]);
   }
 
-  final Suit suit;
+  final ProgramDriverUser user;
+
+  /// The suit whose programs it starts.
+  Suit get suit => user.suit;
 
   @override
   final UnitRun run;
@@ -387,7 +373,7 @@ final class ProgramDriverProcessServing extends DriverProcessServing {
   final ProgramsFolder programsFolder;
 
   @override
-  DriverName get driver => programDriverOf(suit);
+  DriverName get driver => ProgramDriver(user).name;
 
   @override
   JsonObject toJson() => JsonObject.of({
