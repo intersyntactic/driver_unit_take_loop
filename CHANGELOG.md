@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- Breaking: moved to is_logbook_vocabulary ^0.11.0 and is_logbook_client
+  ^0.16.0, and in development to is_logbook ^0.17.0. The vocabulary renames
+  `Kind.airlockDecisionOnAction` to `Kind.flightDirectorDecisionOnAction`
+  (`flight-director-decision-on-action`) with no alias; this package never
+  names it, and its types are different from 0.10.0's.
+- The docs name the decider the flight director, as the vocabulary now
+  does, and the README names is_logbook_vocabulary in place of
+  is_logbook_format.
+
 ## 0.5.0
 
 - Breaking: moved to checked_json ^0.7.5, is_logbook_client ^0.15.0,

@@ -1,14 +1,15 @@
 # is_driver_unit_take_loop
 
-Takes the airlock's allowed actions from the logbook for one driver unit,
-acts on each at most once per driver process, and records its outcome.
+Takes the flight director's allowed actions from the logbook for one
+driver unit, acts on each at most once per driver process, and records its
+outcome.
 Every driver uses it, so the subtle part is written once.
 
-The airlock writes a decision; an allow names the driver that may carry it
-out. A driver unit extends the allow with a **take** naming itself and its
-driver process's **nonce**, 128 bits from a secure random source minted
-when the process starts. The logbook accepts one take per allow, and after
-it only the unit that took it may write the outcome:
+The flight director writes a decision; an allow names the driver that may
+carry it out. A driver unit extends the allow with a **take** naming
+itself and its driver process's **nonce**, 128 bits from a secure random
+source minted when the process starts. The logbook accepts one take per
+allow, and after it only the unit that took it may write the outcome:
 
 ```
 decision(allow) ─ take(unit, nonce) ─ outcome
@@ -46,14 +47,15 @@ after `close` is not acted on. What doesn't finish is the next driver
 process's, by its standing duty. A driver awaits `close` before it exits,
 or the action and its outcome die with the process.
 
-`ReadsAndWritesTakeEntries` is where the airlock's bodies live: the entry
-saying this driver process serves the driver, which decisions are allows to
-this unit's driver, what this unit's take says, whether a take is this
-unit's, whether an action only reads, and how an outcome is written. It
+`ReadsAndWritesTakeEntries` is where the flight director's bodies live:
+the entry saying this driver process serves the driver, which decisions
+are allows to this unit's driver, what this unit's take says, whether a
+take is this unit's, whether an action only reads, and how an outcome is
+written. It
 decides which driver unit "this unit" is; the loop only ever compares
 nonces. Each driver writes its own. The serving and stopped bodies come from
 this package's own types (`DriverProcessServing`, `DriverProcessStopped`),
-and the decision and take bodies from is_logbook_format.
+and the decision and take bodies from is_logbook_vocabulary.
 
 An `Exception` from `allowed` or `readTake` is reported as `EntryUnreadable`
 and the entry skipped, so an allow it can't read is never taken, and one bad
@@ -81,8 +83,8 @@ not the take nonce.
 
 - **Written**, or **already recorded** (the same bytes, so this process's
   earlier send landed and its answer was lost): act, then write the outcome.
-- **Not the tip**: another take, or the airlock's own outcome, came first.
-  Drop it.
+- **Not the tip**: another take, or the flight director's own outcome,
+  came first. Drop it.
 - **Refused** (expired, not the driver unit, wrong release): do nothing.
 - **No answer** (including a refusal the client can't read), or **failed**:
   send again after a wait, until something extends the allow.

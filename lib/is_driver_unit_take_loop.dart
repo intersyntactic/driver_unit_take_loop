@@ -1,10 +1,12 @@
-/// Takes the airlock's allowed actions from the logbook for one driver unit,
-/// acts on each at most once per driver process, and records its outcome.
+/// Takes the flight director's allowed actions from the logbook for one
+/// driver unit, acts on each at most once per driver process, and records
+/// its outcome.
 ///
-/// A decision chain runs `allow ─ take ─ outcome`. The airlock writes the
-/// allow; a driver unit extends it with a take naming itself and its driver
-/// process's [TakeNonce]; the logbook accepts one take per allow (the tip
-/// picks it); only the unit that took it may then write the outcome. One
+/// A decision chain runs `allow ─ take ─ outcome`. The flight director
+/// writes the allow; a driver unit extends it with a take naming itself
+/// and its driver process's [TakeNonce]; the logbook accepts one take per
+/// allow (the tip picks it); only the unit that took it may then write the
+/// outcome. One
 /// [DriverUnitTakeLoop] runs for the whole of a driver process.
 library;
 
@@ -30,9 +32,9 @@ export 'src/driver_process_entries.dart';
 /// An entry to write: its kind and its body, after the logbook's header.
 typedef EntryToWrite = ({SenderWritableKind kind, Uint8List body});
 
-/// Reads and writes the airlock's decision, take and outcome entries for one
-/// driver unit. Its implementation knows their bodies and which unit this
-/// is; the loop knows only what each answer means.
+/// Reads and writes the flight director's decision, take and outcome
+/// entries for one driver unit. Its implementation knows their bodies and
+/// which unit this is; the loop knows only what each answer means.
 ///
 /// An [Exception] from [allowed] or [readTake] is reported as
 /// [EntryUnreadable] and the entry is skipped. [onlyReads] judges an
@@ -311,7 +313,8 @@ final class _Chain<A> {
 /// What a take's answer means:
 /// - written, or already recorded (the same bytes, so this process's
 ///   earlier send landed and its answer was lost): act.
-/// - not the tip: another take or the airlock's outcome came first. Drop it.
+/// - not the tip: another take or the flight director's outcome came
+///   first. Drop it.
 /// - no answer, failed, or refused because the unit's driver process that
 ///   took the chain is still alive: send again after a wait, until the
 ///   allow is extended.
