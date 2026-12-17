@@ -6,12 +6,14 @@ import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
-    show Suit;
+    show Agency, FileDriverUser, NumberedSuit, OneUser, ProgramDriverUser;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:test/test.dart';
 
 final webDriver = DriverName.parse('web-driver')!;
-final suit3 = Suit.parse('suit-3')!;
+final suit3 = NumberedSuit.parse('enspyr-suit-3')!;
+final programUser3 = ProgramDriverUser.of(suit3);
+final programDriver3 = ProgramDriver(programUser3).name;
 final run = UnitRun.parse('0123456789abcdef0123456789abcdef')!;
 final folder = ProgramsFolder.parse('/opt/programs')!;
 
@@ -40,13 +42,21 @@ void main() {
     expect(UnitRun.fromEnvironment({'INVOCATION_ID': 'not one'}), isNull);
   });
 
-  test("a suit's program and file drivers are named once, and the program "
-      'driver reads back to its suit', () {
-    expect(programDriverOf(suit3).name, 'program-driver-suit-3');
-    expect(fileDriverOf(suit3).name, 'file-driver-suit-3');
-    expect(suitOfProgramDriver(programDriverOf(suit3))?.name, 'suit-3');
-    expect(suitOfProgramDriver(webDriver), isNull);
-    expect(suitOfProgramDriver(fileDriverOf(suit3)), isNull);
+  test("a suit's program and file drivers are named for their OS users, "
+      'agency first, and read back to their suits', () {
+    final fileDriver3 = FileDriver(FileDriverUser.of(suit3)).name;
+    expect(programDriver3.name, 'enspyr-program-driver-suit-3');
+    expect(fileDriver3.name, 'enspyr-file-driver-suit-3');
+    expect(ProgramDriver.named(programDriver3)?.suit, suit3);
+    expect(FileDriver.named(fileDriver3)?.suit, suit3);
+    final rootProgram = ProgramDriver(
+      ProgramDriverUser.ofRoot(Agency.parse('hart')!),
+    );
+    expect(rootProgram.name.name, 'hart-program-driver-root');
+    expect(ProgramDriver.named(rootProgram.name)?.suit, OneUser.root);
+    expect(ProgramDriver.named(webDriver), isNull);
+    expect(ProgramDriver.named(fileDriver3), isNull);
+    expect(FileDriver.named(programDriver3), isNull);
   });
 
   test('serving reads back as written, the driver only from its line', () {
@@ -59,10 +69,10 @@ void main() {
 
     final git = ProgramName.parse('git')!;
     final program = DriverProcessServing.fromJson(
-      programDriverOf(suit3),
+      programDriver3,
       throughText(
         ProgramDriverProcessServing(
-          suit: suit3,
+          user: programUser3,
           run: run,
           programsFolder: folder,
           installedPrograms: {git},
@@ -71,13 +81,13 @@ void main() {
     );
     final served =
         program as ProgramDriverProcessServing; // cast-ok: written as one
-    expect(served.suit.name, 'suit-3');
+    expect(served.suit, suit3);
     expect(served.installedPrograms, [git]);
     expect(served.programsFolder, folder);
-    expect(program.driver, programDriverOf(suit3));
+    expect(program.driver, programDriver3);
     expect(
       ProgramDriverProcessServing(
-        suit: suit3,
+        user: programUser3,
         run: run,
         programsFolder: folder,
         installedPrograms: {git},
@@ -88,16 +98,16 @@ void main() {
 
   test("a suit's program driver serves only with its installed programs, "
       'chosen by the driver line alone', () {
-    expect(OtherDriverProcessServing.of(programDriverOf(suit3), run), isNull);
+    expect(OtherDriverProcessServing.of(programDriver3, run), isNull);
     expect(
       () => DriverProcessServing.fromJson(
-        programDriverOf(suit3),
+        programDriver3,
         JsonObject.of({'run': run.id}),
       ),
       refusedAt('serving'),
     );
     final none = DriverProcessServing.fromJson(
-      programDriverOf(suit3),
+      programDriver3,
       JsonObject.of({
         'run': run.id,
         'installedPrograms': <String>[],
@@ -113,7 +123,7 @@ void main() {
   test("a suit's program driver serves only with the absolute folder its "
       'programs are read from, written as a string', () {
     final json = ProgramDriverProcessServing(
-      suit: suit3,
+      user: programUser3,
       run: run,
       programsFolder: folder,
       installedPrograms: const [],
@@ -125,7 +135,7 @@ void main() {
     });
     expect(
       () => DriverProcessServing.fromJson(
-        programDriverOf(suit3),
+        programDriver3,
         without('programsFolder'),
       ),
       refusedAt('serving.programsFolder'),
@@ -140,7 +150,7 @@ void main() {
     ]) {
       expect(
         () => DriverProcessServing.fromJson(
-          programDriverOf(suit3),
+          programDriver3,
           JsonObject.of({...without('programsFolder'), 'programsFolder': bad}),
         ),
         refusedAt('serving.programsFolder'),
@@ -162,7 +172,7 @@ void main() {
     ];
     final given = {git, dart};
     final serving = ProgramDriverProcessServing(
-      suit: suit3,
+      user: programUser3,
       run: run,
       programsFolder: folder,
       installedPrograms: [...given, git],
@@ -180,7 +190,7 @@ void main() {
       'then one line of JSON, and read back the same way', () {
     final git = ProgramName.parse('git')!;
     final serving = ProgramDriverProcessServing(
-      suit: suit3,
+      user: programUser3,
       run: run,
       programsFolder: folder,
       installedPrograms: {git},
@@ -188,14 +198,14 @@ void main() {
     final body = serving.toEntryBody();
     expect(
       utf8.decode(body),
-      'driver program-driver-suit-3\n'
+      'driver enspyr-program-driver-suit-3\n'
       '{"installedPrograms":["git"],"programsFolder":"/opt/programs",'
       '"run":"${run.id}"}\n',
     );
     final back = DriverProcessServing.fromEntryBody(
       body,
     ) as ProgramDriverProcessServing; // cast-ok: written as one
-    expect((back.suit.name, back.run), ('suit-3', run));
+    expect((back.suit, back.run), (suit3, run));
 
     final stopped = DriverProcessStopped(
       driver: webDriver,
