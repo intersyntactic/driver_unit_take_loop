@@ -5,13 +5,15 @@ import 'package:checked_json/checked_json.dart';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
-import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart' show Suit;
+import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
+    show Suit;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:test/test.dart';
 
 final webDriver = DriverName.parse('web-driver')!;
 final suit3 = Suit.parse('suit-3')!;
 final run = UnitRun.parse('0123456789abcdef0123456789abcdef')!;
+final folder = ProgramsFolder.parse('/opt/programs')!;
 
 JsonObject throughText(JsonObject json) => JsonObject.decode(jsonEncode(json));
 
@@ -62,6 +64,7 @@ void main() {
         ProgramDriverProcessServing(
           suit: suit3,
           run: run,
+          programsFolder: folder,
           installedPrograms: {git},
         ).toJson(),
       ),
@@ -70,11 +73,13 @@ void main() {
         program as ProgramDriverProcessServing; // cast-ok: written as one
     expect(served.suit.name, 'suit-3');
     expect(served.installedPrograms, [git]);
+    expect(served.programsFolder, folder);
     expect(program.driver, programDriverOf(suit3));
     expect(
       ProgramDriverProcessServing(
         suit: suit3,
         run: run,
+        programsFolder: folder,
         installedPrograms: {git},
       ).toJson().containsKey('suit'),
       isFalse,
@@ -93,12 +98,62 @@ void main() {
     );
     final none = DriverProcessServing.fromJson(
       programDriverOf(suit3),
-      JsonObject.of({'run': run.id, 'installedPrograms': <String>[]}),
+      JsonObject.of({
+        'run': run.id,
+        'installedPrograms': <String>[],
+        'programsFolder': '/opt/programs',
+      }),
     );
     expect(
       (none as ProgramDriverProcessServing).installedPrograms,
       isEmpty,
     ); // cast-ok: a program driver
+  });
+
+  test("a suit's program driver serves only with the absolute folder its "
+      'programs are read from, written as a string', () {
+    final json = ProgramDriverProcessServing(
+      suit: suit3,
+      run: run,
+      programsFolder: folder,
+      installedPrograms: const [],
+    ).toJson();
+    expect(json['programsFolder'], '/opt/programs');
+    JsonObject without(String key) => JsonObject.of({
+      for (final k in json.keys)
+        if (k != key) k: json[k],
+    });
+    expect(
+      () => DriverProcessServing.fromJson(
+        programDriverOf(suit3),
+        without('programsFolder'),
+      ),
+      refusedAt('serving.programsFolder'),
+    );
+    for (final bad in <Object?>[
+      'opt/programs',
+      '/opt/programs/',
+      '/opt/../etc',
+      '/',
+      1,
+      null,
+    ]) {
+      expect(
+        () => DriverProcessServing.fromJson(
+          programDriverOf(suit3),
+          JsonObject.of({...without('programsFolder'), 'programsFolder': bad}),
+        ),
+        refusedAt('serving.programsFolder'),
+        reason: '$bad',
+      );
+    }
+    expect(
+      () => DriverProcessServing.fromJson(
+        webDriver,
+        JsonObject.of({'run': run.id, 'programsFolder': '/opt/programs'}),
+      ),
+      refusedAt('serving'),
+    );
   });
 
   test('installed programs are kept once each, sorted and frozen', () {
@@ -109,6 +164,7 @@ void main() {
     final serving = ProgramDriverProcessServing(
       suit: suit3,
       run: run,
+      programsFolder: folder,
       installedPrograms: [...given, git],
     );
     given.add(ls);
@@ -126,13 +182,15 @@ void main() {
     final serving = ProgramDriverProcessServing(
       suit: suit3,
       run: run,
+      programsFolder: folder,
       installedPrograms: {git},
     );
     final body = serving.toEntryBody();
     expect(
       utf8.decode(body),
       'driver program-driver-suit-3\n'
-      '{"installedPrograms":["git"],"run":"${run.id}"}\n',
+      '{"installedPrograms":["git"],"programsFolder":"/opt/programs",'
+      '"run":"${run.id}"}\n',
     );
     final back = DriverProcessServing.fromEntryBody(
       body,
