@@ -3,13 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:checked_json/checked_json.dart' show JsonValue;
+import 'package:checked_json/checked_json.dart'
+    show JsonFieldException, JsonValue;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_logbook/is_logbook.dart';
 import 'package:is_logbook/service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart'
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
         Kind,
         RefusalWithoutDetail,
@@ -34,12 +35,14 @@ final servingKind = Kind.parse('serving')!;
 /// Bodies for the tests: a decision is `allow <driver> <action>` or
 /// `deny <why>`, an action is `read:<x>` or `write:<x>`, a take is
 /// `<unit> <nonce>`, an outcome is its JSON, serving is
-/// `serving <driver> <unit>`. A decision `unreadable` makes `allowed` throw.
+/// `serving <driver> <unit>`. A decision `unreadable` makes `allowed` throw,
+/// and `outcome` throws for every outcome unless [encodesOutcomes].
 final class TestEntries implements ReadsAndWritesTakeEntries<String, String> {
-  TestEntries(this.unit, {this.driver = 'web'});
+  TestEntries(this.unit, {this.driver = 'web', this.encodesOutcomes = true});
 
   final String unit;
   final String driver;
+  final bool encodesOutcomes;
 
   @override
   EntryToWrite get serving =>
@@ -79,7 +82,9 @@ final class TestEntries implements ReadsAndWritesTakeEntries<String, String> {
 
   @override
   EntryToWrite outcome(String action, Outcome<String> outcome) =>
-      (kind: outcomeKind, body: bytesOf(jsonEncode(outcome.toJson((o) => o))));
+      encodesOutcomes
+      ? (kind: outcomeKind, body: bytesOf(jsonEncode(outcome.toJson((o) => o))))
+      : throw const FormatException('no outcome encodes');
 }
 
 /// Waits until [check] holds, or fails after five seconds.
@@ -198,11 +203,12 @@ void main() {
     Future<Outcome<String>> Function(String action)? perform,
     Future<void> Function(Duration delay)? wait,
     Duration giveUpOnHoleAfter = const Duration(days: 1),
+    bool encodesOutcomes = true,
   }) {
     final performed = <String>[];
     final problems = <TakeLoopProblem>[];
     final loop = DriverUnitTakeLoop<String, String>(
-      entries: TestEntries(unit),
+      entries: TestEntries(unit, encodesOutcomes: encodesOutcomes),
       subscribe: subscribe ?? reader.subscribe,
       write: write ?? writer.write,
       perform: (action) async {
@@ -579,6 +585,58 @@ void main() {
         (outcomeOf(chain[1]) as StoppedPartway<String>).why,
         'the driver threw FileSystemException',
       );
+    });
+
+    test(
+      'an outcome JSON can\'t carry records that it stopped partway',
+      () async {
+        final t = start('web-1', perform: (_) async => Ran('out\uFDD0'));
+        final d = await record(decisionKind, 'allow web write:post');
+        final chain = await chainOf(d, 2);
+        final outcome = outcomeOf(chain[1]) as StoppedPartway<String>;
+        expect(outcome.why, unencodableAfterRunning.why);
+        expect(outcome.done, isNull);
+        final problem = t.problems.single as OutcomeUnencodable;
+        expect(problem.take, chain[0].id);
+        expect(problem.exception, isA<JsonFieldException>());
+      },
+    );
+
+    test('a nothing-ran JSON can\'t carry records that nothing ran', () async {
+      final t = start(
+        'web-1',
+        perform: (_) async => const NothingRan('refused: \uFDD0'),
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      final chain = await chainOf(d, 2);
+      final outcome = outcomeOf(chain[1]) as NothingRan;
+      expect(outcome.why, unencodableNothingRan.why);
+      expect(t.problems.single, isA<OutcomeUnencodable>());
+    });
+
+    test('an outcome nothing can encode is reported twice, and the loop goes '
+        'on', () async {
+      final t = start('web-1', encodesOutcomes: false);
+      final d = await record(decisionKind, 'allow web write:post');
+      await eventually(
+        () async => t.problems.length >= 2,
+        'both encodings reported',
+      );
+      expect(t.problems.take(2), [
+        isA<OutcomeUnencodable>(),
+        isA<OutcomeLost>(),
+      ]);
+      final take = (await chainAfter(d)).single;
+      expect(
+        '${t.problems[1]}',
+        startsWith('no outcome of take ${take.id.hex} could be written: '),
+      );
+      final d2 = await record(decisionKind, 'allow web read:feed');
+      await eventually(
+        () async => t.performed.contains('read:feed'),
+        'the next allow acted on',
+      );
+      expect(await chainAfter(d2), hasLength(1));
     });
 
     test('the outcome is retried until the logbook answers', () async {

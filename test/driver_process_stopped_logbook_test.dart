@@ -7,7 +7,8 @@ import 'package:is_driver_unit_take_loop/driver_process_stopped.dart';
 import 'package:is_logbook/is_logbook.dart';
 import 'package:is_logbook/service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart' show DriverName, Kind;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
+    show DriverName, Kind;
 import 'package:test/test.dart';
 
 const run = '0123456789abcdef0123456789abcdef';

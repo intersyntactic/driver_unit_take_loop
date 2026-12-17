@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: moved to checked_json ^0.7.5, is_logbook_client ^0.15.0,
+  is_outcome_vocabulary ^0.5.0 and is_program_request_vocabulary ^0.6.0
+  (which renamed `ExecResult` to `RunResult`; this package never names it).
+  is_logbook_format is replaced by is_logbook_vocabulary ^0.10.0, whose
+  types the client now uses; the names this package uses are the same.
+- checked_json 0.7 writes an object's keys sorted, so a serving entry's JSON
+  now puts `installedPrograms` before `run`. Readers take either order.
+- Breaking: `ReadsAndWritesTakeEntries.outcome` may now throw an
+  `Exception`, such as checked_json 0.7 refusing an output that holds a
+  noncharacter. The loop reports it as `OutcomeUnencodable`, a new
+  `TakeLoopProblem` subtype, and records a fixed outcome of the same truth
+  in its place: `unencodableNothingRan` for a `NothingRan`,
+  `unencodableAfterRunning` (a `StoppedPartway`) for any other. So a take
+  whose action ran is still recorded; before, the throw lost the record.
+  When the fixed outcome can't be built either, nothing is recorded and the
+  loop reports `OutcomeLost`, another new subtype.
+- Moved to is_content_id ^0.2.1, and in development to is_logbook ^0.16.0,
+  test ^1.34.0 and is_lint_rules ^0.1.11.
+
 ## 0.4.0
 
 - Breaking: the driver-process entry types moved here from is_airlock_api,

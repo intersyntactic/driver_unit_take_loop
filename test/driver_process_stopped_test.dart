@@ -6,7 +6,7 @@ import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_unit_take_loop/driver_process_stopped.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart'
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show Kind, RefusalWithoutDetail, RefusedWithoutDetail;
 import 'package:test/test.dart';
 
