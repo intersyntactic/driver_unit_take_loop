@@ -626,7 +626,11 @@ void main() {
         isA<OutcomeUnencodable>(),
         isA<OutcomeLost>(),
       ]);
-      expect(await chainAfter(d), hasLength(1));
+      final take = (await chainAfter(d)).single;
+      expect(
+        '${t.problems[1]}',
+        startsWith('no outcome of take ${take.id.hex} could be written: '),
+      );
       final d2 = await record(decisionKind, 'allow web read:feed');
       await eventually(
         () async => t.performed.contains('read:feed'),

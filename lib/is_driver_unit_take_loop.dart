@@ -169,6 +169,8 @@ final class OutcomeLost extends TakeLoopProblem {
   final ObjectId take;
   final Exception exception;
 
+  /// Infra's journal check matches the start of this line, after
+  /// [writeProblemToStderr]'s prefix, in every driver's unit.
   @override
   String toString() =>
       'no outcome of take ${take.hex} could be written: $exception';
