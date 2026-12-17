@@ -293,12 +293,14 @@ sealed class DriverProcessServing {
   /// and the only place the driver is written.
   JsonObject toJson();
 
-  /// [json], the JSON after an entry's driver line naming [driver], read back
-  /// strictly, its case chosen by [driver] alone: a [ProgramDriverProcessServing],
-  /// which must list its installed programs (an empty list is the honest
-  /// "none") and the folder it reads them from, when [driver] is a suit's program driver, and [OtherDriverProcessServing]
-  /// otherwise. A key the case does not know, or a part that is not what it
-  /// names, throws a [FormatException] naming the part.
+  /// [json], the JSON after an entry's driver line naming [driver], read
+  /// back strictly, its case chosen by [driver] alone: a
+  /// [ProgramDriverProcessServing], which must list its installed programs
+  /// (an empty list is the honest "none") and the folder it reads them from,
+  /// when [driver] is a suit's program driver, and
+  /// [OtherDriverProcessServing] otherwise. A key the case does not know, or
+  /// a part that is not what it names, throws a [FormatException] naming the
+  /// part.
   static DriverProcessServing fromJson(
     DriverName driver,
     JsonObject json, [
@@ -314,11 +316,7 @@ sealed class DriverProcessServing {
     return ProgramDriverProcessServing(
       suit: suit,
       run: run,
-      programsFolder:
-          ProgramsFolder.parse(json.string('programsFolder')) ??
-          (throw FormatException(
-            '$field.programsFolder: not an absolute programs folder',
-          )),
+      programsFolder: ProgramsFolder.fromJson(json.value('programsFolder')),
       installedPrograms: [
         for (final (i, name) in json.strings('installedPrograms').indexed)
           ProgramName.parse(name) ??
@@ -353,12 +351,13 @@ final class OtherDriverProcessServing extends DriverProcessServing {
   JsonObject toJson() => JsonObject.of({'run': run.id});
 }
 
-/// A process of [suit]'s program driver, and the programs its runner has
+/// A process of [suit]'s program driver, the programs its runner has
 /// installed, which trajectory_runner checks a trajectory's programs against
 /// before it starts, and the folder it reads them from, in which the flight
-/// director names the file each allowed run starts. Its driver is [programDriverOf] [suit], written once, in
-/// the entry's driver line, which the logbook accepts only from a user of
-/// that driver, so no driver can serve as another suit's.
+/// director names the file each allowed run starts. Its driver is
+/// [programDriverOf] [suit], written once, in the entry's driver line, which
+/// the logbook accepts only from a user of that driver, so no driver can
+/// serve as another suit's.
 final class ProgramDriverProcessServing extends DriverProcessServing {
   /// [installedPrograms] kept once each, sorted by name, and frozen, so one
   /// set of programs is always written as the same bytes.

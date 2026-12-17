@@ -128,16 +128,23 @@ void main() {
         programDriverOf(suit3),
         without('programsFolder'),
       ),
-      refusedAt('serving'),
+      refusedAt('serving.programsFolder'),
     );
-    for (final bad in ['opt/programs', '/opt/programs/', '/opt/../etc', '/']) {
+    for (final bad in <Object?>[
+      'opt/programs',
+      '/opt/programs/',
+      '/opt/../etc',
+      '/',
+      1,
+      null,
+    ]) {
       expect(
         () => DriverProcessServing.fromJson(
           programDriverOf(suit3),
           JsonObject.of({...without('programsFolder'), 'programsFolder': bad}),
         ),
         refusedAt('serving.programsFolder'),
-        reason: bad,
+        reason: '$bad',
       );
     }
     expect(
