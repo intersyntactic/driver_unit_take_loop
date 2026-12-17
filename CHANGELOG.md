@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- Breaking: moved from is_pool_user_vocabulary ^0.2.0 to its renamed
+  successor is_trajectory_os_user_vocabulary ^0.3.0. `Suit` keeps its name,
+  wire form and parse, but it is a different type from the old package's.
+
 ## 0.6.0
 
 - Breaking: moved to is_logbook_vocabulary ^0.11.0 and is_logbook_client
