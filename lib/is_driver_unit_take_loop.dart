@@ -14,7 +14,7 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart'
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
         Kind,
         RefusalWithoutDetail,
@@ -36,8 +36,11 @@ typedef EntryToWrite = ({SenderWritableKind kind, Uint8List body});
 ///
 /// An [Exception] from [allowed] or [readTake] is reported as
 /// [EntryUnreadable] and the entry is skipped. [onlyReads] judges an
-/// action [allowed] already returned, and [serving], [take] and [outcome]
-/// build what this unit writes: these must not throw.
+/// action [allowed] already returned, and [serving] and [take] build what
+/// this unit writes: these must not throw. An [Exception] from [outcome],
+/// such as an outcome whose text JSON can't carry, is reported as
+/// [OutcomeUnencodable], and the loop records [unencodableOutcome] in its
+/// place.
 abstract interface class ReadsAndWritesTakeEntries<A, O extends Object> {
   /// The root entry saying this driver process serves this unit's driver.
   /// The loop writes it once, before it subscribes.
@@ -126,6 +129,28 @@ final class ActionFailed extends TakeLoopProblem {
 
   @override
   String toString() => 'acting on take ${take.hex} threw: $exception';
+}
+
+/// The outcome recorded in place of one the implementation couldn't build an
+/// entry for. The action ran, so it says only that it stopped partway.
+const unencodableOutcome = StoppedPartway<Never>(
+  why: 'the driver could not write what ran as an entry',
+  done: null,
+);
+
+/// Building the entry for [take]'s outcome threw [exception]. The first
+/// time, the loop records [unencodableOutcome] instead; when that throws
+/// too, nothing is recorded, and a later driver process records that the
+/// take's process ended before saying what ran.
+final class OutcomeUnencodable extends TakeLoopProblem {
+  const OutcomeUnencodable(this.take, this.exception);
+
+  final ObjectId take;
+  final Exception exception;
+
+  @override
+  String toString() =>
+      'outcome of take ${take.hex} could not be written: $exception';
 }
 
 /// An earlier driver process's [take] extends a decision this unit can't
@@ -670,7 +695,8 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     A action,
     Outcome<O> outcome,
   ) async {
-    final entry = entries.outcome(action, outcome);
+    final entry = _outcomeEntry(take, action, outcome);
+    if (entry == null) return;
     var delay = _firstWait;
     bool done() => _closed || chain.finished;
     while (true) {
@@ -693,6 +719,22 @@ final class DriverUnitTakeLoop<A, O extends Object> {
       await _pause(delay);
       if (done()) return;
       delay = _next(delay);
+    }
+  }
+
+  /// The entry recording [outcome] of [action], or of [unencodableOutcome]
+  /// when [outcome]'s can't be built; null when neither can.
+  EntryToWrite? _outcomeEntry(ObjectId take, A action, Outcome<O> outcome) {
+    try {
+      return entries.outcome(action, outcome);
+    } on Exception catch (e) {
+      onProblem(OutcomeUnencodable(take, e));
+    }
+    try {
+      return entries.outcome(action, unencodableOutcome);
+    } on Exception catch (e) {
+      onProblem(OutcomeUnencodable(take, e));
+      return null;
     }
   }
 }

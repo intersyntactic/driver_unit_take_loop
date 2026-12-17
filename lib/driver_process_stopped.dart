@@ -16,7 +16,8 @@ import 'dart:convert' show utf8;
 import 'dart:io';
 
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart' show DriverName, Kind;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
+    show DriverName, Kind;
 
 import 'is_driver_unit_take_loop.dart' show WritesEntry, waitFor;
 import 'src/driver_process_entries.dart'

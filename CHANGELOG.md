@@ -1,11 +1,21 @@
 # Changelog
 
-## 0.4.1
+## 0.5.0
 
-- Moved to is_program_request_vocabulary ^0.5.0, which renamed `ExecResult`
-  to `RunResult`. This package never names it, and the bytes written and
-  read are unchanged.
-- Moved to is_content_id ^0.2.1, and in development to is_logbook ^0.15.0,
+- Breaking: moved to checked_json ^0.7.5, is_logbook_client ^0.15.0,
+  is_outcome_vocabulary ^0.5.0 and is_program_request_vocabulary ^0.6.0
+  (which renamed `ExecResult` to `RunResult`; this package never names it).
+  is_logbook_format is replaced by is_logbook_vocabulary ^0.10.0, whose
+  types the client now uses; the names this package uses are the same.
+- checked_json 0.7 writes an object's keys sorted, so a serving entry's JSON
+  now puts `installedPrograms` before `run`. Readers take either order.
+- Breaking: `ReadsAndWritesTakeEntries.outcome` may now throw an
+  `Exception`, such as checked_json 0.7 refusing an output that holds a
+  noncharacter. The loop reports it as `OutcomeUnencodable`, a new
+  `TakeLoopProblem` subtype, and records `unencodableOutcome`, a
+  `StoppedPartway` with fixed text, in its place, so a take whose action ran
+  is still recorded. Before, the throw lost the record.
+- Moved to is_content_id ^0.2.1, and in development to is_logbook ^0.16.0,
   test ^1.34.0 and is_lint_rules ^0.1.11.
 
 ## 0.4.0

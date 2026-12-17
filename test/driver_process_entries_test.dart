@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
-import 'package:is_logbook_format/is_logbook_format.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_pool_user_vocabulary/is_pool_user_vocabulary.dart' show Suit;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
@@ -120,7 +120,7 @@ void main() {
     expect(serving.toJson()['installedPrograms'], ['dart', 'git']);
   });
 
-  test("serving and stopped are written as is_logbook_format's driver line, "
+  test("serving and stopped are written as the logbook's driver line, "
       'then one line of JSON, and read back the same way', () {
     final git = ProgramName.parse('git')!;
     final serving = ProgramDriverProcessServing(
@@ -132,7 +132,7 @@ void main() {
     expect(
       utf8.decode(body),
       'driver program-driver-suit-3\n'
-      '{"run":"${run.id}","installedPrograms":["git"]}\n',
+      '{"installedPrograms":["git"],"run":"${run.id}"}\n',
     );
     final back = DriverProcessServing.fromEntryBody(
       body,

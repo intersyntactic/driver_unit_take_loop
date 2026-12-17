@@ -2,7 +2,7 @@ import 'dart:convert' show jsonEncode, utf8;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:checked_json/checked_json.dart';
-import 'package:is_logbook_format/is_logbook_format.dart'
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show DriverHeadedBody, DriverName, Kind;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart'
     show NothingRan;
@@ -259,10 +259,10 @@ final class ModelDriver extends Driver {
 sealed class DriverProcessServing {
   const DriverProcessServing();
 
-  /// The kind of its logbook entry, as is_logbook_format names it.
+  /// The kind of its logbook entry, as is_logbook_vocabulary names it.
   static String get kind => Kind.driverProcessServing.name;
 
-  /// This serving as its logbook entry's body: is_logbook_format's driver
+  /// This serving as its logbook entry's body: is_logbook_vocabulary's driver
   /// line, the only place the driver is written, then one line of [toJson].
   Uint8List toEntryBody() => _driverHeadedBody(driver, toJson());
 
@@ -283,7 +283,7 @@ sealed class DriverProcessServing {
   /// This process's run of its driver unit.
   UnitRun get run;
 
-  /// The JSON after the entry's driver line, which is is_logbook_format's and
+  /// The JSON after the entry's driver line, which is is_logbook_vocabulary's and
   /// the only place the driver is written.
   JsonObject toJson();
 
@@ -393,7 +393,7 @@ final class DriverProcessStopped {
     required this.result,
   });
 
-  /// The kind of its logbook entry, as is_logbook_format names it.
+  /// The kind of its logbook entry, as is_logbook_vocabulary names it.
   static String get kind => Kind.driverProcessStopped.name;
 
   /// This stop as its logbook entry's body, as
@@ -437,7 +437,7 @@ final class DriverProcessStopped {
   });
 }
 
-/// [json] after [driver]'s line, written by is_logbook_format.
+/// [json] after [driver]'s line, written by is_logbook_vocabulary.
 Uint8List _driverHeadedBody(DriverName driver, JsonObject json) =>
     DriverHeadedBody(driver, _jsonLine(json)).encode();
 
@@ -464,7 +464,7 @@ JsonObject _oneJsonLine(Uint8List rest, String field) {
   }
 }
 
-/// [body]'s driver, read by is_logbook_format, and the one line of JSON after
+/// [body]'s driver, read by is_logbook_vocabulary, and the one line of JSON after
 /// it.
 (DriverName, JsonObject) _readDriverHeadedBody(Uint8List body, String field) {
   final headed =
