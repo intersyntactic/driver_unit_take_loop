@@ -39,8 +39,10 @@ typedef EntryToWrite = ({SenderWritableKind kind, Uint8List body});
 /// action [allowed] already returned, and [serving] and [take] build what
 /// this unit writes: these must not throw. An [Exception] from [outcome],
 /// such as an outcome whose text JSON can't carry, is reported as
-/// [OutcomeUnencodable], and the loop records [unencodableOutcome] in its
-/// place.
+/// [OutcomeUnencodable], and the loop records a fixed outcome of the same
+/// truth in its place: [unencodableNothingRan] for a [NothingRan],
+/// [unencodableAfterRunning] for any other. An [Error] from any of them is a
+/// bug in the implementation and is not caught.
 abstract interface class ReadsAndWritesTakeEntries<A, O extends Object> {
   /// The root entry saying this driver process serves this unit's driver.
   /// The loop writes it once, before it subscribes.
@@ -131,17 +133,21 @@ final class ActionFailed extends TakeLoopProblem {
   String toString() => 'acting on take ${take.hex} threw: $exception';
 }
 
-/// The outcome recorded in place of one the implementation couldn't build an
-/// entry for. The action ran, so it says only that it stopped partway.
-const unencodableOutcome = StoppedPartway<Never>(
+/// Recorded in place of a [NothingRan] the implementation couldn't build an
+/// entry for: nothing ran, so the world is as it was.
+const unencodableNothingRan = NothingRan(
+  'the driver could not write why nothing ran as an entry',
+);
+
+/// Recorded in place of any other outcome the implementation couldn't build
+/// an entry for: something ran, so it says only that it stopped partway.
+const unencodableAfterRunning = StoppedPartway<Never>(
   why: 'the driver could not write what ran as an entry',
   done: null,
 );
 
-/// Building the entry for [take]'s outcome threw [exception]. The first
-/// time, the loop records [unencodableOutcome] instead; when that throws
-/// too, nothing is recorded, and a later driver process records that the
-/// take's process ended before saying what ran.
+/// Building the entry for [take]'s outcome threw [exception]; the loop
+/// records [unencodableNothingRan] or [unencodableAfterRunning] instead.
 final class OutcomeUnencodable extends TakeLoopProblem {
   const OutcomeUnencodable(this.take, this.exception);
 
@@ -151,6 +157,21 @@ final class OutcomeUnencodable extends TakeLoopProblem {
   @override
   String toString() =>
       'outcome of take ${take.hex} could not be written: $exception';
+}
+
+/// Building the entry for the outcome recorded in place of [take]'s, after
+/// an [OutcomeUnencodable], threw [exception] too, so nothing is recorded.
+/// While this driver process lives the take has no outcome; after it ends, a
+/// later one runs a read again, and records that anything else may have run.
+final class OutcomeLost extends TakeLoopProblem {
+  const OutcomeLost(this.take, this.exception);
+
+  final ObjectId take;
+  final Exception exception;
+
+  @override
+  String toString() =>
+      'no outcome of take ${take.hex} could be written: $exception';
 }
 
 /// An earlier driver process's [take] extends a decision this unit can't
@@ -722,18 +743,22 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     }
   }
 
-  /// The entry recording [outcome] of [action], or of [unencodableOutcome]
-  /// when [outcome]'s can't be built; null when neither can.
+  /// The entry recording [outcome] of [action], or of the fixed outcome of
+  /// the same truth when [outcome]'s can't be built; null when neither can.
   EntryToWrite? _outcomeEntry(ObjectId take, A action, Outcome<O> outcome) {
     try {
       return entries.outcome(action, outcome);
     } on Exception catch (e) {
       onProblem(OutcomeUnencodable(take, e));
     }
+    final Outcome<O> instead = switch (outcome) {
+      NothingRan() => unencodableNothingRan,
+      Ran() || StoppedPartway() => unencodableAfterRunning,
+    };
     try {
-      return entries.outcome(action, unencodableOutcome);
+      return entries.outcome(action, instead);
     } on Exception catch (e) {
-      onProblem(OutcomeUnencodable(take, e));
+      onProblem(OutcomeLost(take, e));
       return null;
     }
   }

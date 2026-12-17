@@ -12,9 +12,12 @@
 - Breaking: `ReadsAndWritesTakeEntries.outcome` may now throw an
   `Exception`, such as checked_json 0.7 refusing an output that holds a
   noncharacter. The loop reports it as `OutcomeUnencodable`, a new
-  `TakeLoopProblem` subtype, and records `unencodableOutcome`, a
-  `StoppedPartway` with fixed text, in its place, so a take whose action ran
-  is still recorded. Before, the throw lost the record.
+  `TakeLoopProblem` subtype, and records a fixed outcome of the same truth
+  in its place: `unencodableNothingRan` for a `NothingRan`,
+  `unencodableAfterRunning` (a `StoppedPartway`) for any other. So a take
+  whose action ran is still recorded; before, the throw lost the record.
+  When the fixed outcome can't be built either, nothing is recorded and the
+  loop reports `OutcomeLost`, another new subtype.
 - Moved to is_content_id ^0.2.1, and in development to is_logbook ^0.16.0,
   test ^1.34.0 and is_lint_rules ^0.1.11.
 

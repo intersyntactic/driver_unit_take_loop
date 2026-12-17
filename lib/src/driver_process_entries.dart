@@ -262,8 +262,9 @@ sealed class DriverProcessServing {
   /// The kind of its logbook entry, as is_logbook_vocabulary names it.
   static String get kind => Kind.driverProcessServing.name;
 
-  /// This serving as its logbook entry's body: is_logbook_vocabulary's driver
-  /// line, the only place the driver is written, then one line of [toJson].
+  /// This serving as its logbook entry's body: is_logbook_vocabulary's
+  /// driver line, the only place the driver is written, then one line of
+  /// [toJson].
   Uint8List toEntryBody() => _driverHeadedBody(driver, toJson());
 
   /// [body] read back as [toEntryBody] wrote it; throws a
@@ -283,8 +284,8 @@ sealed class DriverProcessServing {
   /// This process's run of its driver unit.
   UnitRun get run;
 
-  /// The JSON after the entry's driver line, which is is_logbook_vocabulary's and
-  /// the only place the driver is written.
+  /// The JSON after the entry's driver line, which is is_logbook_vocabulary's
+  /// and the only place the driver is written.
   JsonObject toJson();
 
   /// [json], the JSON after an entry's driver line naming [driver], read back
@@ -464,8 +465,8 @@ JsonObject _oneJsonLine(Uint8List rest, String field) {
   }
 }
 
-/// [body]'s driver, read by is_logbook_vocabulary, and the one line of JSON after
-/// it.
+/// [body]'s driver, read by is_logbook_vocabulary, and the one line of JSON
+/// after it.
 (DriverName, JsonObject) _readDriverHeadedBody(Uint8List body, String field) {
   final headed =
       DriverHeadedBody.parse(body) ??

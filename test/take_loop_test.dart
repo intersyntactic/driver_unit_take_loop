@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:checked_json/checked_json.dart' show JsonFieldException, JsonValue;
+import 'package:checked_json/checked_json.dart'
+    show JsonFieldException, JsonValue;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_logbook/is_logbook.dart';
@@ -593,13 +594,25 @@ void main() {
         final d = await record(decisionKind, 'allow web write:post');
         final chain = await chainOf(d, 2);
         final outcome = outcomeOf(chain[1]) as StoppedPartway<String>;
-        expect(outcome.why, unencodableOutcome.why);
+        expect(outcome.why, unencodableAfterRunning.why);
         expect(outcome.done, isNull);
         final problem = t.problems.single as OutcomeUnencodable;
         expect(problem.take, chain[0].id);
         expect(problem.exception, isA<JsonFieldException>());
       },
     );
+
+    test('a nothing-ran JSON can\'t carry records that nothing ran', () async {
+      final t = start(
+        'web-1',
+        perform: (_) async => const NothingRan('refused: \uFDD0'),
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      final chain = await chainOf(d, 2);
+      final outcome = outcomeOf(chain[1]) as NothingRan;
+      expect(outcome.why, unencodableNothingRan.why);
+      expect(t.problems.single, isA<OutcomeUnencodable>());
+    });
 
     test('an outcome nothing can encode is reported twice, and the loop goes '
         'on', () async {
@@ -609,7 +622,10 @@ void main() {
         () async => t.problems.length >= 2,
         'both encodings reported',
       );
-      expect(t.problems, everyElement(isA<OutcomeUnencodable>()));
+      expect(t.problems.take(2), [
+        isA<OutcomeUnencodable>(),
+        isA<OutcomeLost>(),
+      ]);
       expect(await chainAfter(d), hasLength(1));
       final d2 = await record(decisionKind, 'allow web read:feed');
       await eventually(
