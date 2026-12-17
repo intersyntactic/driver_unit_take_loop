@@ -133,7 +133,7 @@ void main() {
     service = await LogbookService.start(
       Logbook.open(Directory('${dir.path}/j')..createSync())!,
       // A take follows a decision; an outcome follows a take, or the
-      // decision itself when the airlock ends it untaken.
+      // decision itself when the flight director ends it untaken.
       SenderTable.parse(
         bytesOf(
           '$me decision claim outcome serving\n'
@@ -845,22 +845,25 @@ void main() {
       expect(t.performed, ['write:d']);
     });
 
-    test('an allow not yet taken is held until the airlock ends it', () async {
-      final t = start(
-        'web-1',
-        write: (kind, body, {previous}) async => kind == takeKind
-            ? WriteResult.refused(
-                const RefusedWithoutDetail(
-                  RefusalWithoutDetail.notInTheDriverUnit,
-                ),
-              )
-            : writer.write(kind, body, previous: previous),
-      );
-      final d = await record(decisionKind, 'allow web write:post');
-      await holds(t, 1);
-      await record(outcomeKind, 'nothing ran: expired', d);
-      await holds(t, 0);
-    });
+    test(
+      'an allow not yet taken is held until the flight director ends it',
+      () async {
+        final t = start(
+          'web-1',
+          write: (kind, body, {previous}) async => kind == takeKind
+              ? WriteResult.refused(
+                  const RefusedWithoutDetail(
+                    RefusalWithoutDetail.notInTheDriverUnit,
+                  ),
+                )
+              : writer.write(kind, body, previous: previous),
+        );
+        final d = await record(decisionKind, 'allow web write:post');
+        await holds(t, 1);
+        await record(outcomeKind, 'nothing ran: expired', d);
+        await holds(t, 0);
+      },
+    );
 
     test(
       'a take answered after its outcome is seen is not acted on again',

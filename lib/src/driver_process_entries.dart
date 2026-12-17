@@ -11,9 +11,10 @@ import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart
     show ProgramName;
 
 /// Why an allow no driver took ended without running: the only two ways
-/// the airlock may end one, by writing [outcome] as the first entry after
-/// it. The logbook accepts that entry only when the trajectory is closed or
-/// its clock is past the allow's valid-until, and never reads [why].
+/// the flight director may end one, by writing [outcome] as the first entry
+/// after it. The logbook accepts that entry only when the trajectory is
+/// closed or its clock is past the allow's valid-until, and never reads
+/// [why].
 enum WhyAnUntakenAllowEnded {
   /// The trajectory closed before any driver took it.
   closed('closed'),
@@ -26,7 +27,7 @@ enum WhyAnUntakenAllowEnded {
   /// The text of [outcome]'s `why`, which the loop reads as text.
   final String why;
 
-  /// The outcome the airlock writes after the allow.
+  /// The outcome the flight director writes after the allow.
   NothingRan get outcome => NothingRan(why);
 }
 
@@ -136,8 +137,9 @@ final class UnrecognisedServiceResult extends ServiceResult {
 }
 
 /// The driver that serves [suit]'s programs, as the sender table's
-/// `driver:` line names it. The airlock addresses a program action from the proposal's suit
-/// through this, never from an entry a driver wrote.
+/// `driver:` line names it. The flight director addresses a program action
+/// from the proposal's suit through this, never from an entry a driver
+/// wrote.
 DriverName programDriverOf(Suit suit) => DriverName.parse(
   '$_programDriver${suit.name}',
 )!; // a suit's name is a driver name's letters
@@ -233,7 +235,8 @@ final class WebDriver extends Driver {
 
 /// The model driver a model call's sign-in maps to, shared
 /// across suits. Which sign-in maps to which driver is deployment data,
-/// handed to the airlock when it decides, so its name is not fixed here.
+/// handed to the flight director when it decides, so its name is not fixed
+/// here.
 final class ModelDriver extends Driver {
   const ModelDriver._(this.name);
 
@@ -255,7 +258,8 @@ final class ModelDriver extends Driver {
 /// driver is serving from this entry until a [DriverProcessStopped] with
 /// the same [run], and a serving entry with a new run ends any earlier
 /// process of that driver left without one, as after a power loss. The
-/// airlock denies at once an action whose driver has no process serving.
+/// flight director denies at once an action whose driver has no process
+/// serving.
 sealed class DriverProcessServing {
   const DriverProcessServing();
 
@@ -385,8 +389,8 @@ final class ProgramDriverProcessServing extends DriverProcessServing {
 /// A process of [driver] stopped: written by the unit's stop hook, which
 /// runs as the unit's user, naming the [run] it ends and how it ended. It
 /// ends only its own run, so one that arrives late cannot end the run
-/// after it, and one for a run the airlock never saw serving, as when the
-/// process exits before its start checks pass, ends nothing.
+/// after it, and one for a run the flight director never saw serving, as
+/// when the process exits before its start checks pass, ends nothing.
 final class DriverProcessStopped {
   const DriverProcessStopped({
     required this.driver,
