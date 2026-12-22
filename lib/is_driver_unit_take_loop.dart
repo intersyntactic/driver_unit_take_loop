@@ -265,6 +265,13 @@ typedef SubscribesToEntries = Stream<Subscribed> Function({
 /// Waits [delay], as [Future.delayed] does.
 Future<void> waitFor(Duration delay) => Future<void>.delayed(delay);
 
+/// Writes to stderr that a subscription has read its backlog, after [last],
+/// the last entry seen, or before any.
+void writeCaughtUpToStderr(ObjectId? last) => stderr.writeln(switch (last) {
+  final seen? => 'driver unit take loop: caught up after ${seen.hex}',
+  null => 'driver unit take loop: caught up, no entry seen yet',
+});
+
 /// Writes [problem] to stderr.
 void writeProblemToStderr(TakeLoopProblem problem) =>
     stderr.writeln('driver unit take loop: $problem');
@@ -363,6 +370,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     required this.perform,
     this.wait = waitFor,
     this.onProblem = writeProblemToStderr,
+    this.onCaughtUp = writeCaughtUpToStderr,
     this.giveUpOnHoleAfter = const Duration(days: 1),
   });
 
@@ -380,6 +388,10 @@ final class DriverUnitTakeLoop<A, O extends Object> {
 
   final Future<void> Function(Duration delay) wait;
   final void Function(TakeLoopProblem problem) onProblem;
+
+  /// Told each time a subscription, the first included, has read its
+  /// backlog, with the last entry seen: the logbook is serving this unit.
+  final void Function(ObjectId? last) onCaughtUp;
 
   /// How long one take refused for a hole is sent again, counted in the
   /// waits that followed a hole: the last is shortened to end on the limit.
@@ -610,6 +622,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
 
   void _catchUp() {
     _caughtUp = true;
+    onCaughtUp(_last);
     final open = _chains.entries.toList();
     for (final MapEntry(key: decision, value: chain) in open) {
       _consider(decision, chain);

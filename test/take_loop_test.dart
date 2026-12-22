@@ -117,6 +117,7 @@ typedef Started = ({
   DriverUnitTakeLoop<String, String> loop,
   List<String> performed,
   List<TakeLoopProblem> problems,
+  List<ObjectId?> caughtUp,
 });
 
 void main() {
@@ -207,6 +208,7 @@ void main() {
   }) {
     final performed = <String>[];
     final problems = <TakeLoopProblem>[];
+    final caughtUp = <ObjectId?>[];
     final loop = DriverUnitTakeLoop<String, String>(
       entries: TestEntries(unit, encodesOutcomes: encodesOutcomes),
       subscribe: subscribe ?? reader.subscribe,
@@ -217,11 +219,17 @@ void main() {
       },
       wait: wait ?? noWait,
       onProblem: problems.add,
+      onCaughtUp: caughtUp.add,
       giveUpOnHoleAfter: giveUpOnHoleAfter,
     );
     loops.add(loop);
     unawaited(loop.run());
-    return (loop: loop, performed: performed, problems: problems);
+    return (
+      loop: loop,
+      performed: performed,
+      problems: problems,
+      caughtUp: caughtUp,
+    );
   }
 
   group('a take', () {
@@ -1078,6 +1086,44 @@ void main() {
         '${t.problems.single}',
         'subscription ended; subscribing again after ${seen.hex}',
       );
+      // The first subscription ended before its backlog was read; only the
+      // second caught up.
+      expect(t.caughtUp, hasLength(1));
+    });
+
+    test('caught up, is told so each time, the first included', () async {
+      final seen = await record(decisionKind, 'allow files write:a');
+      var subscriptions = 0;
+      final reopen = Completer<void>();
+      final t = start(
+        'web-1',
+        subscribe: ({kinds, from}) {
+          subscriptions++;
+          if (subscriptions == 1) {
+            // Reads the backlog, then ends when the test says.
+            final first = StreamController<Subscribed>();
+            final inner = reader
+                .subscribe(kinds: kinds, from: from)
+                .listen(first.add);
+            unawaited(
+              reopen.future.then((_) async {
+                await inner.cancel();
+                await first.close();
+              }),
+            );
+            return first.stream;
+          }
+          return reader.subscribe(kinds: kinds, from: from);
+        },
+      );
+      await settle();
+      expect(t.caughtUp, [seen]);
+      reopen.complete();
+      final d = await record(decisionKind, 'allow web write:post');
+      await chainOf(d, 2);
+      expect(subscriptions, 2);
+      expect(t.caughtUp, hasLength(2));
+      expect(t.caughtUp.first, seen);
     });
 
     test('ended by close, is not reported', () async {
