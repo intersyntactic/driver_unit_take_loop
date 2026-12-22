@@ -4,7 +4,7 @@ description: >-
   driver unit, acts on each at most once per driver process, and records the
   outcome;
   and records that a driver process stopped, as its unit's stop hook.
-version: 0.9.0
+version: 0.10.0
 repository: https://github.com/intersyntactic/driver_unit_take_loop
 
 environment:

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0
+
+- Breaking: a subscription that ends with no failure, as when the
+  logbook restarts, is reported as the new `TakeLoopProblem`
+  `SubscriptionEnded` before the loop waits and subscribes again, so
+  `writeProblemToStderr` leaves one journal line per reconnect. A close
+  ends the subscription without reporting it. An exhaustive switch over
+  `TakeLoopProblem` needs a case for it.
+
 ## 0.9.0
 
 - Breaking: moved to is_trajectory_os_user_vocabulary ^0.4.0, whose OS

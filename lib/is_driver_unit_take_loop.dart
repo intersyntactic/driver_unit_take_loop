@@ -233,6 +233,21 @@ final class ReadInterrupted extends TakeLoopProblem {
   String toString() => 'subscription interrupted: $failure';
 }
 
+/// The subscription ended with no failure, as when the logbook restarts;
+/// the loop subscribes again from [after], the last entry it saw, or from
+/// the start when it has seen none.
+final class SubscriptionEnded extends TakeLoopProblem {
+  const SubscriptionEnded(this.after);
+
+  final ObjectId? after;
+
+  @override
+  String toString() => switch (after) {
+    final last? => 'subscription ended; subscribing again after ${last.hex}',
+    null => 'subscription ended; subscribing again from the start',
+  };
+}
+
 /// Writes one entry, as [LogbookWriter.write] does: a failure is answered
 /// as [WriteFailed] or [Unanswered], never thrown.
 typedef WritesEntry = Future<WriteResult> Function(
@@ -437,7 +452,8 @@ final class DriverUnitTakeLoop<A, O extends Object> {
   /// [close]. Throws [ServingRefused] when the logbook refuses the serving
   /// entry, and [ReadRefused] when it refuses this unit's subscription,
   /// which a retry would not change; any other [ReadFailure] is reported
-  /// and the loop subscribes again after a wait.
+  /// as [ReadInterrupted], a subscription that ends without one as
+  /// [SubscriptionEnded], and the loop subscribes again after a wait.
   Future<void> run() async {
     // In flight like any write, so close waits for it.
     final serving = _serve();
@@ -471,6 +487,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
       );
       try {
         await ended.future;
+        if (!_closed) onProblem(SubscriptionEnded(_last));
       } on ReadRefused {
         await close();
         rethrow;
