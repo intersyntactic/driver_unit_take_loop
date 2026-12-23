@@ -233,6 +233,21 @@ final class ReadInterrupted extends TakeLoopProblem {
   String toString() => 'subscription interrupted: $failure';
 }
 
+/// The subscription ended with no failure, as when the logbook restarts;
+/// the loop subscribes again from [after], the last entry it saw, or from
+/// the start when it has seen none.
+final class SubscriptionEnded extends TakeLoopProblem {
+  const SubscriptionEnded(this.after);
+
+  final ObjectId? after;
+
+  @override
+  String toString() => switch (after) {
+    final last? => 'subscription ended; subscribing again after ${last.hex}',
+    null => 'subscription ended; subscribing again from the start',
+  };
+}
+
 /// Writes one entry, as [LogbookWriter.write] does: a failure is answered
 /// as [WriteFailed] or [Unanswered], never thrown.
 typedef WritesEntry = Future<WriteResult> Function(
@@ -249,6 +264,13 @@ typedef SubscribesToEntries = Stream<Subscribed> Function({
 
 /// Waits [delay], as [Future.delayed] does.
 Future<void> waitFor(Duration delay) => Future<void>.delayed(delay);
+
+/// Writes to stderr that a subscription has read its backlog, after [last],
+/// the last entry seen, or before any.
+void writeCaughtUpToStderr(ObjectId? last) => stderr.writeln(switch (last) {
+  final seen? => 'driver unit take loop: caught up after ${seen.hex}',
+  null => 'driver unit take loop: caught up, no entry seen yet',
+});
 
 /// Writes [problem] to stderr.
 void writeProblemToStderr(TakeLoopProblem problem) =>
@@ -348,6 +370,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     required this.perform,
     this.wait = waitFor,
     this.onProblem = writeProblemToStderr,
+    this.onCaughtUp = writeCaughtUpToStderr,
     this.giveUpOnHoleAfter = const Duration(days: 1),
   });
 
@@ -365,6 +388,10 @@ final class DriverUnitTakeLoop<A, O extends Object> {
 
   final Future<void> Function(Duration delay) wait;
   final void Function(TakeLoopProblem problem) onProblem;
+
+  /// Told each time a subscription, the first included, has read its
+  /// backlog, with the last entry seen: the logbook is serving this unit.
+  final void Function(ObjectId? last) onCaughtUp;
 
   /// How long one take refused for a hole is sent again, counted in the
   /// waits that followed a hole: the last is shortened to end on the limit.
@@ -437,7 +464,8 @@ final class DriverUnitTakeLoop<A, O extends Object> {
   /// [close]. Throws [ServingRefused] when the logbook refuses the serving
   /// entry, and [ReadRefused] when it refuses this unit's subscription,
   /// which a retry would not change; any other [ReadFailure] is reported
-  /// and the loop subscribes again after a wait.
+  /// as [ReadInterrupted], a subscription that ends without one as
+  /// [SubscriptionEnded], and the loop subscribes again after a wait.
   Future<void> run() async {
     // In flight like any write, so close waits for it.
     final serving = _serve();
@@ -471,6 +499,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
       );
       try {
         await ended.future;
+        if (!_closed) onProblem(SubscriptionEnded(_last));
       } on ReadRefused {
         await close();
         rethrow;
@@ -593,6 +622,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
 
   void _catchUp() {
     _caughtUp = true;
+    onCaughtUp(_last);
     final open = _chains.entries.toList();
     for (final MapEntry(key: decision, value: chain) in open) {
       _consider(decision, chain);
