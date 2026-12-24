@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+- Moved to is_program_request_vocabulary ^0.8.0, on the 0.9 line, so
+  r4.1's drivers resolve. The loop reads only its `ProgramName` and
+  `ProgramsFolder`, which 0.8.0 leaves unchanged, so nothing else changes.
+
 ## 0.9.0
 
 - Breaking: moved to is_trajectory_os_user_vocabulary ^0.4.0, whose OS
