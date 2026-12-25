@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.2
+
+- `PreparingDriverUnitTakeLoop<A, O, P>`, a take loop that asks a
+  `PreparesTakes<A, P>` about each allowed action before it first sends
+  the take. `prepare` answers `Ready(prepared)` (take, then perform with
+  it), `NotYet(why)` (leave the allow untaken, prepare again after a
+  wait) or `Refuse(why)` (take, write `NothingRan(why)`, never perform).
+  A take that lands shows the allow's trajectory was open after the
+  value was prepared.
+- `perform` gets a `WhoTook<P>`: `ThisProcessTook(prepared)`, or
+  `EarlierProcessTook()` for the standing duty's rerun of a read, which
+  is never prepared for.
+- The prepared value is held on the chain across every retry of the take
+  and released once by the loop: when the action has been performed,
+  before its outcome is written; when the allow is extended by anything
+  but this process's take; or at close. A take refused or given up at a
+  hole keeps it, since an earlier send may have landed.
+- New problems: `PrepareFailed`, `NotYetPrepared`, `ReleaseFailed`.
+- `DriverUnitTakeLoop<A, O>` is unchanged: a unit with nothing to prepare
+  sends, acts and writes exactly as in 0.9.1.
+
 ## 0.9.1
 
 - Moved to is_program_request_vocabulary ^0.8.0, on the 0.9 line, so

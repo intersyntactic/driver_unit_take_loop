@@ -112,6 +112,37 @@ final takerAlive = WriteResult.refused(
   const RefusedWithoutDetail(RefusalWithoutDetail.takingDriverProcessAlive),
 );
 
+/// What a test's prepare makes: numbered in the order prepared.
+final class Prepared {
+  Prepared(this.n);
+
+  final int n;
+}
+
+/// A preparer that logs to [events] and answers with [answer], given the
+/// action and how many times it has been asked before; by default
+/// [Ready] with the next [Prepared].
+final class TestPreparer implements PreparesTakes<String, Prepared> {
+  TestPreparer(this.events, {this.answer});
+
+  final List<String> events;
+  final FutureOr<Preparation<Prepared>?> Function(String action, int asked)?
+  answer;
+  var _asked = 0;
+  var _made = 0;
+
+  @override
+  Future<Preparation<Prepared>> prepare(String action) async {
+    events.add('prepare $action');
+    final asked = _asked++;
+    return await answer?.call(action, asked) ?? Ready(Prepared(++_made));
+  }
+
+  @override
+  Future<void> release(Prepared prepared) async =>
+      events.add('release ${prepared.n}');
+}
+
 /// What one test loop did.
 typedef Started = ({
   DriverUnitTakeLoop<String, String> loop,
@@ -126,6 +157,8 @@ void main() {
   late LogbookWriter writer;
   late LogbookReader reader;
   final loops = <DriverUnitTakeLoop<String, String>>[];
+  final preparingLoops =
+      <PreparingDriverUnitTakeLoop<String, String, Prepared>>[];
 
   setUp(() async {
     // Unix socket paths are short (about 104 bytes on macOS).
@@ -154,6 +187,10 @@ void main() {
       await t.close();
     }
     loops.clear();
+    for (final t in preparingLoops) {
+      await t.close();
+    }
+    preparingLoops.clear();
     await service.close();
     dir.deleteSync(recursive: true);
   });
@@ -1111,6 +1148,349 @@ void main() {
           t.problems.single,
           isA<EntryUnreadable>().having((p) => p.entry, 'entry', bad),
         );
+      },
+    );
+  });
+
+  group('preparing', () {
+    ({
+      PreparingDriverUnitTakeLoop<String, String, Prepared> loop,
+      List<String> events,
+      List<TakeLoopProblem> problems,
+    })
+    startPreparing(
+      String unit, {
+      FutureOr<Preparation<Prepared>?> Function(String action, int asked)?
+      answer,
+      WritesEntry? write,
+      SubscribesToEntries? subscribe,
+      Future<void> Function(Duration delay)? wait,
+      Future<void> Function()? whilePerforming,
+    }) {
+      final events = <String>[];
+      final problems = <TakeLoopProblem>[];
+      final send = write ?? writer.write;
+      final loop = PreparingDriverUnitTakeLoop<String, String, Prepared>(
+        entries: TestEntries(unit),
+        subscribe: subscribe ?? reader.subscribe,
+        write: (kind, body, {previous}) {
+          if (kind != servingKind) events.add('write $kind');
+          return send(kind, body, previous: previous);
+        },
+        preparer: TestPreparer(events, answer: answer),
+        perform: (action, taken) async {
+          events.add(switch (taken) {
+            ThisProcessTook(:final prepared) =>
+              'perform $action this ${prepared.n}',
+            EarlierProcessTook() => 'perform $action earlier',
+          });
+          await (whilePerforming?.call() ??
+              Future<void>.delayed(Duration.zero));
+          events.add('performed $action');
+          return Ran('did $action');
+        },
+        wait: wait ?? noWait,
+        onProblem: problems.add,
+      );
+      preparingLoops.add(loop);
+      unawaited(loop.run());
+      return (loop: loop, events: events, problems: problems);
+    }
+
+    /// Refuses every take for good, and writes everything else.
+    Future<WriteResult> refuseTakes(
+      SenderWritableKind kind,
+      List<int> body, {
+      ObjectId? previous,
+    }) async => kind == takeKind
+        ? WriteResult.refused(RefusedKindForUser(takeKind, UserId.parse(0)!))
+        : writer.write(kind, body, previous: previous);
+
+    test('prepares once before the first send, performs with it, and releases '
+        'it before the outcome is written', () async {
+      final t = startPreparing('web-1');
+      final d = await record(decisionKind, 'allow web write:post');
+      final chain = await chainOf(d, 2);
+      expect(chain.map((e) => e.kind), [takeKind, outcomeKind]);
+      await settle();
+      expect(t.events, [
+        'prepare write:post',
+        'write claim',
+        'perform write:post this 1',
+        'performed write:post',
+        'release 1',
+        'write outcome',
+      ]);
+      expect(t.problems, isEmpty);
+    });
+
+    test('holds what it prepared across every retry of the take', () async {
+      var sends = 0;
+      final t = startPreparing(
+        'web-1',
+        write: (kind, body, {previous}) async {
+          if (kind == takeKind && ++sends <= 2) {
+            return const Unanswered('no answer');
+          }
+          return writer.write(kind, body, previous: previous);
+        },
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      await chainOf(d, 2);
+      await settle();
+      expect(t.events.where((e) => e.startsWith('prepare')), hasLength(1));
+      expect(t.events.where((e) => e == 'write claim'), hasLength(3));
+      expect(t.events, contains('perform write:post this 1'));
+      expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+    });
+
+    test('acts on its own take seen in the subscription, its answer lost, with '
+        'what it prepared', () async {
+      final t = startPreparing(
+        'web-1',
+        // Every take lands, and its answer is lost.
+        write: (kind, body, {previous}) async {
+          final result = await writer.write(kind, body, previous: previous);
+          return kind == takeKind ? const Unanswered('answer lost') : result;
+        },
+        wait: shortWait,
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      final chain = await chainOf(d, 2);
+      expect(chain.map((e) => e.kind), [takeKind, outcomeKind]);
+      await settle();
+      expect(t.events.where((e) => e.startsWith('prepare')), hasLength(1));
+      expect(t.events.where((e) => e.startsWith('perform')), [
+        'perform write:post this 1',
+        'performed write:post',
+      ]);
+      expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+      expect(
+        t.events.indexOf('release 1'),
+        greaterThan(t.events.indexOf('performed write:post')),
+      );
+    });
+
+    test('another process of this unit taking the allow: released', () async {
+      final t = startPreparing('web-1', write: refuseTakes);
+      final d = await record(decisionKind, 'allow web write:post');
+      await eventually(
+        () async => t.problems.any((p) => p is TakeRefused),
+        'take refused',
+      );
+      await record(takeKind, 'web-1 ${TakeNonce.generate().hex}', d);
+      await eventually(() async => t.events.contains('release 1'), 'released');
+      await settle();
+      expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+      expect(t.events.where((e) => e.startsWith('perform')), isEmpty);
+    });
+
+    test('its take finished by another process while performing: released only '
+        'once the action ends', () async {
+      final performing = Completer<void>();
+      final done = Completer<void>();
+      // Lets the action end even when a check fails, so close doesn't wait
+      // on it forever.
+      addTearDown(() {
+        if (!done.isCompleted) done.complete();
+      });
+      final t = startPreparing(
+        'web-1',
+        whilePerforming: () {
+          performing.complete();
+          return done.future;
+        },
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      await performing.future;
+      final take = (await chainOf(d, 1)).first.id;
+      await record(outcomeKind, 'finished elsewhere', take);
+      await settle();
+      expect(t.events.where((e) => e.startsWith('release')), isEmpty);
+      done.complete();
+      await eventually(() async => t.events.contains('release 1'), 'released');
+      expect(
+        t.events.indexOf('release 1'),
+        greaterThan(t.events.indexOf('performed write:post')),
+      );
+    });
+
+    test('not yet: leaves the allow untaken, then prepares again', () async {
+      final gate = Completer<void>();
+      final t = startPreparing(
+        'web-1',
+        answer: (action, asked) =>
+            asked == 0 ? const NotYet('folder not made yet') : null,
+        wait: (_) => gate.future,
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      await eventually(() async => t.problems.isNotEmpty, 'not yet reported');
+      expect(
+        t.problems.single,
+        isA<NotYetPrepared>().having(
+          (p) => p.why,
+          'why',
+          'folder not made yet',
+        ),
+      );
+      expect(await chainAfter(d), isEmpty);
+      expect(t.events, ['prepare write:post']);
+      gate.complete();
+      await chainOf(d, 2);
+      expect(t.events.where((e) => e.startsWith('prepare')), hasLength(2));
+      expect(t.events, contains('perform write:post this 1'));
+    });
+
+    test('refused: takes, writes NothingRan(why), never performs', () async {
+      final t = startPreparing(
+        'web-1',
+        answer: (action, asked) => const Refuse('no fetched folder'),
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      final chain = await chainOf(d, 2);
+      expect(chain.map((e) => e.kind), [takeKind, outcomeKind]);
+      expect(
+        outcomeOf(chain[1]),
+        isA<NothingRan>().having((o) => o.why, 'why', 'no fetched folder'),
+      );
+      await settle();
+      expect(t.events, ['prepare write:post', 'write claim', 'write outcome']);
+    });
+
+    test('a take refused for good keeps what it prepared until something else '
+        'extends the allow', () async {
+      final t = startPreparing('web-1', write: refuseTakes);
+      final d = await record(decisionKind, 'allow web write:post');
+      await eventually(
+        () async => t.problems.any((p) => p is TakeRefused),
+        'take refused',
+      );
+      await settle();
+      expect(t.events, ['prepare write:post', 'write claim']);
+      await record(outcomeKind, 'expired', d);
+      await eventually(() async => t.events.contains('release 1'), 'released');
+      await settle();
+      expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+      expect(t.events.where((e) => e.startsWith('perform')), isEmpty);
+    });
+
+    test('close releases what is still held, once', () async {
+      final t = startPreparing('web-1', write: refuseTakes);
+      await record(decisionKind, 'allow web write:post');
+      await eventually(
+        () async => t.problems.any((p) => p is TakeRefused),
+        'take refused',
+      );
+      expect(t.events.where((e) => e.startsWith('release')), isEmpty);
+      await t.loop.close();
+      expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+      await t.loop.close();
+      expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+    });
+
+    test('prepare throwing: reported, and the take is not sent', () async {
+      final t = startPreparing(
+        'web-1',
+        answer: (action, asked) => throw const FileSystemException('gone'),
+      );
+      final d = await record(decisionKind, 'allow web write:post');
+      await eventually(() async => t.problems.isNotEmpty, 'reported');
+      expect(t.problems.single, isA<PrepareFailed>());
+      await settle();
+      expect(await chainAfter(d), isEmpty);
+      expect(t.events, ['prepare write:post']);
+    });
+
+    test(
+      'a read an earlier process took: performed with nothing prepared',
+      () async {
+        final d = await record(decisionKind, 'allow web read:page');
+        final take = await record(
+          takeKind,
+          'web-1 ${TakeNonce.generate().hex}',
+          d,
+        );
+        final t = startPreparing('web-1');
+        await chainOf(take, 1);
+        await settle();
+        expect(t.events, [
+          'perform read:page earlier',
+          'performed read:page',
+          'write outcome',
+        ]);
+      },
+    );
+
+    test(
+      'the allow extended while preparing: released, and no take sent',
+      () async {
+        final preparing = Completer<void>();
+        final ready = Completer<Preparation<Prepared>>();
+        final t = startPreparing(
+          'web-1',
+          answer: (action, asked) {
+            preparing.complete();
+            return ready.future;
+          },
+        );
+        final d = await record(decisionKind, 'allow web write:post');
+        await preparing.future;
+        await record(takeKind, 'web-2 ${TakeNonce.generate().hex}', d);
+        await settle();
+        ready.complete(Ready(Prepared(7)));
+        await eventually(
+          () async => t.events.contains('release 7'),
+          'released',
+        );
+        await settle();
+        expect(t.events, ['prepare write:post', 'release 7']);
+      },
+    );
+
+    test(
+      'its own take finished by another process before it acted: released',
+      () async {
+        var subscriptions = 0;
+        StreamController<Subscribed>? first;
+        final t = startPreparing(
+          'web-1',
+          // The first subscription shows only decisions; the second reads
+          // the take and its outcome as backlog, before it has caught up.
+          subscribe: ({kinds, from}) {
+            if (++subscriptions > 1) {
+              return reader.subscribe(kinds: kinds, from: from);
+            }
+            final controller = first = StreamController<Subscribed>();
+            final inner = reader.subscribe(kinds: kinds, from: from).listen((
+              item,
+            ) {
+              if (item is Entry && item.kind != decisionKind) return;
+              controller.add(item);
+            });
+            controller.onCancel = inner.cancel;
+            return controller.stream;
+          },
+          // The take lands, its answer is lost, and the test then finishes
+          // it as another process would and ends the first subscription.
+          write: (kind, body, {previous}) async {
+            final result = await writer.write(kind, body, previous: previous);
+            if (kind != takeKind) return result;
+            if (result case Written(:final entry)) {
+              await record(outcomeKind, 'finished elsewhere', entry);
+              unawaited(first!.close());
+            }
+            return const Unanswered('answer lost');
+          },
+          wait: shortWait,
+        );
+        await record(decisionKind, 'allow web write:post');
+        await eventually(
+          () async => t.events.contains('release 1'),
+          'released',
+        );
+        await settle();
+        expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+        expect(t.events.where((e) => e.startsWith('perform')), isEmpty);
       },
     );
   });
