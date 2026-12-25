@@ -21,6 +21,8 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         Kind,
         RefusalWithoutDetail,
         RefusedHole,
+        RefusedMissionEnded,
+        RefusedTrajectoryClosed,
         RefusedWithoutDetail,
         SenderWritableKind,
         TakeNonce,
@@ -109,12 +111,16 @@ final class Refuse<P extends Object> extends Preparation<P> {
 /// so it must change nothing anyone acts on. What a [Ready] holds stays
 /// held across every retry of the take, and the loop releases it exactly
 /// once: when the action has been performed, before its outcome is written;
-/// when the allow is extended by anything but this process's take; or at
-/// close. A take refused or given up at a hole keeps it, since an earlier
-/// send whose answer was lost may have landed.
+/// when the allow is extended by anything but this process's take; when the
+/// take is refused because the trajectory closed, its mission ended or the
+/// allow expired, since then no take of this process's can land; or at
+/// close. A take refused for anything else, or given up at a hole, keeps
+/// it, since an earlier send whose answer was lost may have landed.
 ///
-/// An [Exception] from [prepare] is reported as [PrepareFailed] and the
-/// take is not sent; one from [release] is reported as [ReleaseFailed].
+/// An [Exception] from [prepare] is reported as [PrepareFailed] and
+/// prepare is asked again after a wait, as after [NotYet]; one from
+/// [release] is reported as [ReleaseFailed]. Closing the loop ends a
+/// prepare still running, and releases a [Ready] it answers later.
 abstract interface class PreparesTakes<A, P extends Object> {
   Future<Preparation<P>> prepare(A action);
   Future<void> release(P prepared);
@@ -301,8 +307,8 @@ final class ReadInterrupted extends TakeLoopProblem {
   String toString() => 'subscription interrupted: $failure';
 }
 
-/// Preparing [decision]'s action threw [exception]; its take is not sent,
-/// so another unit may take the allow.
+/// Preparing [decision]'s action threw [exception]; the take is not sent
+/// yet, and the loop prepares again after a wait.
 final class PrepareFailed extends TakeLoopProblem {
   const PrepareFailed(this.decision, this.exception);
 
@@ -466,6 +472,13 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
   /// across retries.
   final _pauses = <Completer<void>>{};
 
+  /// Completes when the loop closes, ending a prepare still running.
+  final _closing = Completer<void>();
+
+  /// Chains holding a [Ready] not yet released, dropped from [_chains] or
+  /// not, so [close] releases every one.
+  final _holding = <_Chain<A, P>>{};
+
   /// Takes, actions and outcome writes still running; [close] waits for
   /// them.
   final _inFlight = <Future<void>>{};
@@ -571,13 +584,16 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
       ]);
     }
     if (preparer != null) {
-      await Future.wait([for (final chain in _chains.values) _release(chain)]);
+      await Future.wait([
+        for (final chain in _holding.toList()) _release(chain),
+      ]);
     }
   }
 
   /// Marks the loop closed and ends every wait between retries.
   void _stop() {
     _closed = true;
+    if (!_closing.isCompleted) _closing.complete();
     for (final ended in _pauses) {
       if (!ended.isCompleted) ended.complete();
     }
@@ -626,23 +642,29 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
     // The implementation's reads run inside the subscription's listener,
     // where an uncaught exception would end the process, and a restart
     // would read the same entry again.
+    var read = true;
     try {
       _read(entry);
     } on Exception catch (e) {
+      read = false;
       onProblem(EntryUnreadable(entry.id, e));
     }
     // After the read: this unit's own take extends the allow, and keeps
-    // the chain open.
+    // the chain open. An entry the loop couldn't read may be this
+    // process's take, so what it prepared is kept for the action, and
+    // released at close if the action never comes.
     if (extendedAllow != null) {
       if (extendedAllow.take case (:final id, nonce: final takenIn)
           when id == entry.id && takenIn == nonce) {
         // This process's take: its preparation goes to the action.
-      } else {
+      } else if (read) {
         _releaseLater(extendedAllow);
       }
-      _dropIfClosed(previous!);
+      _dropIfClosed(previous!, release: read);
     }
-    if (decisionOfFinishedTake != null) _dropIfClosed(decisionOfFinishedTake);
+    if (decisionOfFinishedTake != null) {
+      _dropIfClosed(decisionOfFinishedTake, release: read);
+    }
   }
 
   void _read(Entry entry) {
@@ -663,13 +685,12 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
   /// Drops [decision]'s chain once nothing more can happen to it. Nothing
   /// later in the log names it: one entry extends an allow or a take, and a
   /// subscription taken up again starts after the last entry seen.
-  void _dropIfClosed(ObjectId decision) {
+  void _dropIfClosed(ObjectId decision, {required bool release}) {
     final chain = _chains[decision];
     if (chain == null || !chain.closed) return;
     _chains.remove(decision);
     if (chain.take case (:final id, nonce: _)) _decisionOfTake.remove(id);
-    // An action being performed releases its own preparation when it ends.
-    if (!chain.acting) _releaseLater(chain);
+    if (release) _releaseLater(chain);
   }
 
   void _catchUp() {
@@ -725,7 +746,17 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
             ):
           break;
         case WriteRefused(:final refusal):
-          return onProblem(TakeRefused(decision, refusal));
+          onProblem(TakeRefused(decision, refusal));
+          // The logbook answers these only for bytes it doesn't hold, on an
+          // allow nothing extends, and none of them ever lifts: no take of
+          // this process's can land.
+          if (refusal
+              case RefusedTrajectoryClosed() ||
+                  RefusedMissionEnded() ||
+                  RefusedWithoutDetail(reason: RefusalWithoutDetail.expired)) {
+            await _release(chain);
+          }
+          return;
       }
       await _pause(pause);
       delay = _next(delay);
@@ -733,9 +764,10 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
   }
 
   /// Asks [preparer] about [chain]'s action until it answers [Ready] or
-  /// [Refuse], waiting after each [NotYet]. True when the take should be
-  /// sent; false when the loop closed, the allow was extended, or prepare
-  /// threw, and then whatever it prepared is released.
+  /// [Refuse], waiting after each [NotYet] or exception. True when the take
+  /// should be sent; false when the loop closed or the allow was extended,
+  /// and then whatever it prepared is released. Closing ends a prepare
+  /// still running: a [Ready] it answers later is released then.
   Future<bool> _prepare(
     ObjectId decision,
     _Chain<A, P> chain,
@@ -746,19 +778,32 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
     if (action == null) return false;
     var delay = _firstWait;
     while (!_closed && !chain.extended) {
-      final Preparation<P> answer;
+      final pending = preparer.prepare(action);
+      final Preparation<P>? answer;
       try {
-        answer = await preparer.prepare(action);
+        answer = await Future.any([
+          pending,
+          _closing.future.then<Preparation<P>?>((_) => null),
+        ]);
       } on Exception catch (e) {
         onProblem(PrepareFailed(decision, e));
-        return false;
+        await _pause(delay);
+        delay = _next(delay);
+        continue;
       }
       switch (answer) {
-        case Ready() || Refuse():
+        case null:
+          pending.then(_releaseLate, onError: (Object _) {}).ignore();
+          return false;
+        case Ready():
           chain.preparation = answer;
+          _holding.add(chain);
           if (!_closed && !chain.extended) return true;
           await _release(chain);
           return false;
+        case Refuse():
+          chain.preparation = answer;
+          return true;
         case NotYet(:final why):
           onProblem(NotYetPrepared(decision, why));
       }
@@ -774,8 +819,18 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
     final preparation = chain.preparation;
     if (preparation is! Ready<P>) return;
     chain.preparation = null;
+    _holding.remove(chain);
+    await _releasePrepared(preparation.prepared);
+  }
+
+  /// Releases what a prepare answered after the loop closed.
+  Future<void> _releaseLate(Preparation<P> late) async {
+    if (late case Ready(:final prepared)) await _releasePrepared(prepared);
+  }
+
+  Future<void> _releasePrepared(P prepared) async {
     try {
-      await preparer!.release(preparation.prepared);
+      await preparer!.release(prepared);
     } on Exception catch (e) {
       onProblem(ReleaseFailed(e));
     }
@@ -836,6 +891,9 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
     final action = chain.action;
     if (action == null) return onProblem(TakeOfUnknownDecision(take));
     final WhoTook<P>? taken;
+    // What the action uses: off the chain while it runs, so nothing else
+    // releases it, and released here when the action ends.
+    P? inUse;
     if (preparer == null) {
       taken = null;
     } else if (!takenHere) {
@@ -846,6 +904,9 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
           return _record(take, chain, action, NothingRan(why));
         case Ready(:final prepared):
           taken = ThisProcessTook(prepared);
+          inUse = prepared;
+          chain.preparation = null;
+          _holding.remove(chain);
         case NotYet() || null:
           // Released already: the chain closed before this process acted,
           // so another outcome came first.
@@ -865,7 +926,7 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
       );
     } finally {
       // Released before the outcome write, which may retry for long.
-      if (preparer != null) await _release(chain);
+      if (inUse != null) await _releasePrepared(inUse);
     }
     await _record(take, chain, action, outcome);
   }
