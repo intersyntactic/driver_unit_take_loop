@@ -20,7 +20,10 @@ decision(allow) ─ take(unit, nonce) ─ outcome
 One `DriverUnitTakeLoop` per driver process, run for the whole of it. It
 subscribes again by itself when a subscription breaks, so there is never a
 reason for a second; a second in the same process, with its own nonce,
-would finish the first's takes as an earlier process's.
+would finish the first's takes as an earlier process's. Nothing stops a
+second in the same process: the logbook refuses a second driver process
+by its run, which two loops in one process share, and a file lock can't
+tell them apart either, since it belongs to the whole process.
 
 ```dart
 final loop = DriverUnitTakeLoop<WebAction, WebResponses>(
