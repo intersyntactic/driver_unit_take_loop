@@ -21,6 +21,8 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         Kind,
         RefusalWithoutDetail,
         RefusedHole,
+        RefusedMissionEnded,
+        RefusedTrajectoryClosed,
         RefusedWithoutDetail,
         SenderWritableKind,
         TakeNonce,
@@ -70,6 +72,78 @@ abstract interface class ReadsAndWritesTakeEntries<A, O extends Object> {
 
   /// The entry recording [outcome] of [action].
   EntryToWrite outcome(A action, Outcome<O> outcome);
+}
+
+/// What [PreparesTakes.prepare] answered about one allowed action.
+sealed class Preparation<P extends Object> {
+  const Preparation();
+}
+
+/// Ready: the take is sent, and the action is performed with [prepared].
+final class Ready<P extends Object> extends Preparation<P> {
+  const Ready(this.prepared);
+
+  final P prepared;
+}
+
+/// Not yet: the allow is left untaken, so another unit may take it, and
+/// this one prepares again after a wait.
+final class NotYet<P extends Object> extends Preparation<P> {
+  const NotYet(this.why);
+
+  final String why;
+}
+
+/// Refused: the take is sent and its outcome is `NothingRan(why)`; the
+/// action is never performed. Only the taker may write the outcome, so the
+/// trajectory learns why.
+final class Refuse<P extends Object> extends Preparation<P> {
+  const Refuse(this.why);
+
+  final String why;
+}
+
+/// Prepares an allowed action before this driver process first sends its
+/// take, and releases what it prepared.
+///
+/// [prepare] runs once per allow, before the first send, and again after
+/// each [NotYet]. It may run in several units at once for the same allow,
+/// so it must change nothing anyone acts on. What a [Ready] holds stays
+/// held across every retry of the take, and the loop releases it exactly
+/// once: when the action has been performed, before its outcome is written;
+/// when the allow is extended by anything but this process's take; when the
+/// take is refused because the trajectory closed, its mission ended or the
+/// allow expired, since then no take of this process's can land; or at
+/// close. A take refused for anything else, or given up at a hole, keeps
+/// it, since an earlier send whose answer was lost may have landed.
+///
+/// An [Exception] from [prepare] is reported as [PrepareFailed] and
+/// prepare is asked again after a wait, as after [NotYet]; one from
+/// [release] is reported as [ReleaseFailed]. Closing the loop ends a
+/// prepare still running, and releases a [Ready] it answers later.
+abstract interface class PreparesTakes<A, P extends Object> {
+  Future<Preparation<P>> prepare(A action);
+  Future<void> release(P prepared);
+}
+
+/// Which driver process took the allow being performed.
+sealed class WhoTook<P extends Object> {
+  const WhoTook();
+}
+
+/// This process took it, after preparing [prepared]: a take that landed
+/// shows the allow's trajectory was open after [prepared] was made.
+final class ThisProcessTook<P extends Object> extends WhoTook<P> {
+  const ThisProcessTook(this.prepared);
+
+  final P prepared;
+}
+
+/// An earlier driver process took it and ended without an outcome, and
+/// the action only reads, so it is performed again. Nothing was prepared
+/// for it in this process.
+final class EarlierProcessTook<P extends Object> extends WhoTook<P> {
+  const EarlierProcessTook();
 }
 
 /// Something the loop could not do, handed to its `onProblem`.
@@ -233,6 +307,40 @@ final class ReadInterrupted extends TakeLoopProblem {
   String toString() => 'subscription interrupted: $failure';
 }
 
+/// Preparing [decision]'s action threw [exception]; the take is not sent
+/// yet, and the loop prepares again after a wait.
+final class PrepareFailed extends TakeLoopProblem {
+  const PrepareFailed(this.decision, this.exception);
+
+  final ObjectId decision;
+  final Exception exception;
+
+  @override
+  String toString() => 'preparing decision ${decision.hex} threw: $exception';
+}
+
+/// Prepare answered [NotYet] for [decision]'s action, for [why]; the loop
+/// prepares again after a wait.
+final class NotYetPrepared extends TakeLoopProblem {
+  const NotYetPrepared(this.decision, this.why);
+
+  final ObjectId decision;
+  final String why;
+
+  @override
+  String toString() => 'decision ${decision.hex} not yet prepared: $why';
+}
+
+/// Releasing a prepared value threw [exception]; it is not tried again.
+final class ReleaseFailed extends TakeLoopProblem {
+  const ReleaseFailed(this.exception);
+
+  final Exception exception;
+
+  @override
+  String toString() => 'releasing a prepared value threw: $exception';
+}
+
 /// Writes one entry, as [LogbookWriter.write] does: a failure is answered
 /// as [WriteFailed] or [Unanswered], never thrown.
 typedef WritesEntry = Future<WriteResult> Function(
@@ -265,7 +373,7 @@ Duration _next(Duration wait) =>
 /// decision it can't read, and what has happened to it. Work in flight holds
 /// the chain itself, so dropping it from the loop's maps once it closes
 /// never hides an answer from that work.
-final class _Chain<A> {
+final class _Chain<A, P extends Object> {
   _Chain(this.action);
 
   /// The allowed action; null when this unit's take extends a decision it
@@ -290,73 +398,39 @@ final class _Chain<A> {
   /// Whether this driver process has begun to act on its take or finish it.
   bool acting = false;
 
+  /// What this process's prepare answered before it first sent a take: a
+  /// [Ready] until its value is released, or a [Refuse]. Null with no
+  /// preparer, before prepare answers, and once a [Ready] is released.
+  Preparation<P>? preparation;
+
   /// Nothing more can happen to it: its take has an outcome, or something
   /// other than this unit's take extends the allow.
   bool get closed => finished || (extended && take == null);
 }
 
-/// Takes allowed actions for one driver unit, for the whole of its driver
-/// process.
-///
-/// Make one per process, and [run] it until the process ends. It writes
-/// the serving entry once, before it first subscribes, and takes nothing
-/// until that lands. It subscribes again by itself when a subscription
-/// breaks, so there is never a reason for a second: a second loop in the
-/// same process, with its own nonce, would finish the first's takes as an
-/// earlier driver process's.
-///
-/// For each allow to its driver that nothing has extended, it sends a take.
-/// A take that lands is acted on once: [perform] runs, then the outcome is
-/// written after the take, retried until the logbook answers. The take is
-/// marked as being acted on before [perform] is called, never after.
-///
-/// What a take's answer means:
-/// - written, or already recorded (the same bytes, so this process's
-///   earlier send landed and its answer was lost): act.
-/// - not the tip: another take or the flight director's outcome came
-///   first. Drop it.
-/// - no answer, failed, or refused because the unit's driver process that
-///   took the chain is still alive: send again after a wait, until the
-///   allow is extended.
-/// - refused for a hole in the chain: sent again the same way, but only
-///   for [giveUpOnHoleAfter] of waits, then reported as
-///   [HoleNotHealed]. The hole is another entry whose stored bytes were
-///   lost, as by disk damage, and it heals when anyone holding them, such
-///   as a backup, sends them again: a send of the lost bytes themselves
-///   heals, and is never refused for a hole.
-/// - refused for any other reason: reported as [TakeRefused], and not sent
-///   again.
-///
-/// The subscription settles every answer that was lost or ambiguous: when a
-/// take with this process's nonce appears and this process hasn't acted on
-/// it, it acts. Only this process can have sent that take, and an accepted
-/// take is always this unit's to act on. So the order in which the logbook
-/// checks a retried take never decides whether it runs.
-///
-/// The standing duty, for the whole process: a take by this unit from
-/// another driver process, with nothing after it, is finished. A read is
-/// acted on again; anything else gets `StoppedPartway(done: null)` and is
-/// never acted on. This is safe whether or not that process has ended: the
-/// duty performs only reads, which change nothing, and "it may have run" is
-/// true even if the earlier process finishes and its own outcome loses the
-/// tip.
-final class DriverUnitTakeLoop<A, O extends Object> {
-  DriverUnitTakeLoop({
+/// The loop both [DriverUnitTakeLoop] and [PreparingDriverUnitTakeLoop]
+/// run: with no [preparer], every take is sent as soon as it is decided on.
+final class _TakeLoop<A, O extends Object, P extends Object> {
+  _TakeLoop({
     required this.entries,
     required this.subscribe,
     required this.write,
     required this.perform,
-    this.wait = waitFor,
-    this.onProblem = writeProblemToStderr,
-    this.giveUpOnHoleAfter = const Duration(days: 1),
+    required this.preparer,
+    required this.wait,
+    required this.onProblem,
+    required this.giveUpOnHoleAfter,
   });
 
   final ReadsAndWritesTakeEntries<A, O> entries;
   final SubscribesToEntries subscribe;
   final WritesEntry write;
 
-  /// Carries out an allowed action and says what became of it.
-  final Future<Outcome<O>> Function(A action) perform;
+  /// Carries out an allowed action and says what became of it. [taken] is
+  /// null with no [preparer].
+  final Future<Outcome<O>> Function(A action, WhoTook<P>? taken) perform;
+
+  final PreparesTakes<A, P>? preparer;
 
   /// This driver process's nonce, made here and never passed in: a take
   /// carrying it is acted on, so a reused nonce would act on another
@@ -374,7 +448,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
 
   /// Chains not yet closed, by decision. A chain is dropped as it closes,
   /// so the loop holds only what is still open.
-  final _chains = <ObjectId, _Chain<A>>{};
+  final _chains = <ObjectId, _Chain<A, P>>{};
 
   /// The decision each open chain's take extends, by take.
   final _decisionOfTake = <ObjectId, ObjectId>{};
@@ -397,6 +471,13 @@ final class DriverUnitTakeLoop<A, O extends Object> {
   /// One completer per wait, dropped when it ends, so nothing builds up
   /// across retries.
   final _pauses = <Completer<void>>{};
+
+  /// Completes when the loop closes, ending a prepare still running.
+  final _closing = Completer<void>();
+
+  /// Chains holding a [Ready] not yet released, dropped from [_chains] or
+  /// not, so [close] releases every one.
+  final _holding = <_Chain<A, P>>{};
 
   /// Takes, actions and outcome writes still running; [close] waits for
   /// them.
@@ -502,11 +583,17 @@ final class DriverUnitTakeLoop<A, O extends Object> {
           work.then<void>((_) {}, onError: (Object _) {}),
       ]);
     }
+    if (preparer != null) {
+      await Future.wait([
+        for (final chain in _holding.toList()) _release(chain),
+      ]);
+    }
   }
 
   /// Marks the loop closed and ends every wait between retries.
   void _stop() {
     _closed = true;
+    if (!_closing.isCompleted) _closing.complete();
     for (final ended in _pauses) {
       if (!ended.isCompleted) ended.complete();
     }
@@ -555,15 +642,29 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     // The implementation's reads run inside the subscription's listener,
     // where an uncaught exception would end the process, and a restart
     // would read the same entry again.
+    var read = true;
     try {
       _read(entry);
     } on Exception catch (e) {
+      read = false;
       onProblem(EntryUnreadable(entry.id, e));
     }
     // After the read: this unit's own take extends the allow, and keeps
-    // the chain open.
-    if (extendedAllow != null) _dropIfClosed(previous!);
-    if (decisionOfFinishedTake != null) _dropIfClosed(decisionOfFinishedTake);
+    // the chain open. An entry the loop couldn't read may be this
+    // process's take, so what it prepared is kept for the action, and
+    // released at close if the action never comes.
+    if (extendedAllow != null) {
+      if (extendedAllow.take case (:final id, nonce: final takenIn)
+          when id == entry.id && takenIn == nonce) {
+        // This process's take: its preparation goes to the action.
+      } else if (read) {
+        _releaseLater(extendedAllow);
+      }
+      _dropIfClosed(previous!, release: read);
+    }
+    if (decisionOfFinishedTake != null) {
+      _dropIfClosed(decisionOfFinishedTake, release: read);
+    }
   }
 
   void _read(Entry entry) {
@@ -575,7 +676,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     final take = entries.readTake(entry);
     final decision = entry.previous;
     if (take == null || !take.byThisUnit || decision == null) return;
-    final chain = _chains[decision] ??= _Chain<A>(null)..extended = true;
+    final chain = _chains[decision] ??= _Chain<A, P>(null)..extended = true;
     chain.take = (id: entry.id, nonce: take.nonce);
     _decisionOfTake[entry.id] = decision;
     if (_caughtUp) _considerTake(chain);
@@ -584,11 +685,12 @@ final class DriverUnitTakeLoop<A, O extends Object> {
   /// Drops [decision]'s chain once nothing more can happen to it. Nothing
   /// later in the log names it: one entry extends an allow or a take, and a
   /// subscription taken up again starts after the last entry seen.
-  void _dropIfClosed(ObjectId decision) {
+  void _dropIfClosed(ObjectId decision, {required bool release}) {
     final chain = _chains[decision];
     if (chain == null || !chain.closed) return;
     _chains.remove(decision);
     if (chain.take case (:final id, nonce: _)) _decisionOfTake.remove(id);
+    if (release) _releaseLater(chain);
   }
 
   void _catchUp() {
@@ -604,7 +706,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
 
   /// Takes [decision] when nothing extends it and this process isn't
   /// already.
-  void _consider(ObjectId decision, [_Chain<A>? known]) {
+  void _consider(ObjectId decision, [_Chain<A, P>? known]) {
     final chain = known ?? _chains[decision];
     if (chain == null || chain.action == null) return;
     if (chain.extended || chain.taking) return;
@@ -612,7 +714,10 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     _start(_take(decision, chain));
   }
 
-  Future<void> _take(ObjectId decision, _Chain<A> chain) async {
+  Future<void> _take(ObjectId decision, _Chain<A, P> chain) async {
+    if (preparer case final preparer?) {
+      if (!await _prepare(decision, chain, preparer)) return;
+    }
     final take = entries.take(nonce);
     var delay = _firstWait;
     var atHole = Duration.zero;
@@ -620,7 +725,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
       var pause = delay;
       switch (await write(take.kind, take.body, previous: decision)) {
         case Written(:final entry) || AlreadyRecorded(:final entry):
-          return _act(entry, chain);
+          return _act(entry, chain, takenHere: true);
         case NotTip():
           return;
         case WriteRefused(refusal: RefusedHole(:final entry)):
@@ -641,20 +746,108 @@ final class DriverUnitTakeLoop<A, O extends Object> {
             ):
           break;
         case WriteRefused(:final refusal):
-          return onProblem(TakeRefused(decision, refusal));
+          onProblem(TakeRefused(decision, refusal));
+          // The logbook answers these only for bytes it doesn't hold, on an
+          // allow nothing extends, and none of them ever lifts: no take of
+          // this process's can land.
+          if (refusal
+              case RefusedTrajectoryClosed() ||
+                  RefusedMissionEnded() ||
+                  RefusedWithoutDetail(reason: RefusalWithoutDetail.expired)) {
+            await _release(chain);
+          }
+          return;
       }
       await _pause(pause);
       delay = _next(delay);
     }
   }
 
+  /// Asks [preparer] about [chain]'s action until it answers [Ready] or
+  /// [Refuse], waiting after each [NotYet] or exception. True when the take
+  /// should be sent; false when the loop closed or the allow was extended,
+  /// and then whatever it prepared is released. Closing ends a prepare
+  /// still running: a [Ready] it answers later is released then.
+  Future<bool> _prepare(
+    ObjectId decision,
+    _Chain<A, P> chain,
+    PreparesTakes<A, P> preparer,
+  ) async {
+    // Only an allow this unit reads is taken, so the action is there.
+    final action = chain.action;
+    if (action == null) return false;
+    var delay = _firstWait;
+    while (!_closed && !chain.extended) {
+      final pending = preparer.prepare(action);
+      final Preparation<P>? answer;
+      try {
+        answer = await Future.any([
+          pending,
+          _closing.future.then<Preparation<P>?>((_) => null),
+        ]);
+      } on Exception catch (e) {
+        onProblem(PrepareFailed(decision, e));
+        await _pause(delay);
+        delay = _next(delay);
+        continue;
+      }
+      switch (answer) {
+        case null:
+          pending.then(_releaseLate, onError: (Object _) {}).ignore();
+          return false;
+        case Ready():
+          chain.preparation = answer;
+          _holding.add(chain);
+          if (!_closed && !chain.extended) return true;
+          await _release(chain);
+          return false;
+        case Refuse():
+          chain.preparation = answer;
+          return true;
+        case NotYet(:final why):
+          onProblem(NotYetPrepared(decision, why));
+      }
+      await _pause(delay);
+      delay = _next(delay);
+    }
+    return false;
+  }
+
+  /// Releases what [chain]'s [Ready] prepared, once: the chain forgets it
+  /// before the release begins.
+  Future<void> _release(_Chain<A, P> chain) async {
+    final preparation = chain.preparation;
+    if (preparation is! Ready<P>) return;
+    chain.preparation = null;
+    _holding.remove(chain);
+    await _releasePrepared(preparation.prepared);
+  }
+
+  /// Releases what a prepare answered after the loop closed.
+  Future<void> _releaseLate(Preparation<P> late) async {
+    if (late case Ready(:final prepared)) await _releasePrepared(prepared);
+  }
+
+  Future<void> _releasePrepared(P prepared) async {
+    try {
+      await preparer!.release(prepared);
+    } on Exception catch (e) {
+      onProblem(ReleaseFailed(e));
+    }
+  }
+
+  /// [_release], kept in flight so [close] waits for it.
+  void _releaseLater(_Chain<A, P> chain) {
+    if (chain.preparation is Ready<P>) _start(_release(chain));
+  }
+
   /// Acts on a take of this unit's that nothing extends yet: this driver
   /// process's own, or the standing duty for another process's.
-  void _considerTake(_Chain<A> chain) {
+  void _considerTake(_Chain<A, P> chain) {
     final (id: take, nonce: takenIn) = chain.take!;
     if (chain.finished) return;
     if (takenIn == nonce) {
-      _start(_act(take, chain));
+      _start(_act(take, chain, takenHere: true));
       return;
     }
     final action = chain.action;
@@ -666,7 +859,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
       return;
     }
     if (entries.onlyReads(action)) {
-      _start(_act(take, chain));
+      _start(_act(take, chain, takenHere: false));
     } else if (!chain.acting) {
       chain.acting = true;
       _start(
@@ -685,7 +878,11 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     }
   }
 
-  Future<void> _act(ObjectId take, _Chain<A> chain) async {
+  Future<void> _act(
+    ObjectId take,
+    _Chain<A, P> chain, {
+    required bool takenHere,
+  }) async {
     // Marked before the effect: whatever answer or entry arrives next, this
     // process acts on this chain's take once. The logbook accepts one take
     // per allow, so a chain has one. Once closed, nothing new starts.
@@ -693,9 +890,32 @@ final class DriverUnitTakeLoop<A, O extends Object> {
     chain.acting = true;
     final action = chain.action;
     if (action == null) return onProblem(TakeOfUnknownDecision(take));
+    final WhoTook<P>? taken;
+    // What the action uses: off the chain while it runs, so nothing else
+    // releases it, and released here when the action ends.
+    P? inUse;
+    if (preparer == null) {
+      taken = null;
+    } else if (!takenHere) {
+      taken = EarlierProcessTook<P>();
+    } else {
+      switch (chain.preparation) {
+        case Refuse(:final why):
+          return _record(take, chain, action, NothingRan(why));
+        case Ready(:final prepared):
+          taken = ThisProcessTook(prepared);
+          inUse = prepared;
+          chain.preparation = null;
+          _holding.remove(chain);
+        case NotYet() || null:
+          // Released already: the chain closed before this process acted,
+          // so another outcome came first.
+          return;
+      }
+    }
     Outcome<O> outcome;
     try {
-      outcome = await perform(action);
+      outcome = await perform(action, taken);
     } on Exception catch (e) {
       onProblem(ActionFailed(take, e));
       // Only the type: an exception's text may quote the action's input,
@@ -704,6 +924,9 @@ final class DriverUnitTakeLoop<A, O extends Object> {
         why: 'the driver threw ${e.runtimeType}',
         done: null,
       );
+    } finally {
+      // Released before the outcome write, which may retry for long.
+      if (inUse != null) await _releasePrepared(inUse);
     }
     await _record(take, chain, action, outcome);
   }
@@ -717,7 +940,7 @@ final class DriverUnitTakeLoop<A, O extends Object> {
   /// refusal is final.
   Future<void> _record(
     ObjectId take,
-    _Chain<A> chain,
+    _Chain<A, P> chain,
     A action,
     Outcome<O> outcome,
   ) async {
@@ -767,4 +990,176 @@ final class DriverUnitTakeLoop<A, O extends Object> {
       return null;
     }
   }
+}
+
+/// Takes allowed actions for one driver unit, for the whole of its driver
+/// process.
+///
+/// Make one per process, and [run] it until the process ends. It writes
+/// the serving entry once, before it first subscribes, and takes nothing
+/// until that lands. It subscribes again by itself when a subscription
+/// breaks, so there is never a reason for a second: a second loop in the
+/// same process, with its own nonce, would finish the first's takes as an
+/// earlier driver process's.
+///
+/// For each allow to its driver that nothing has extended, it sends a take.
+/// A take that lands is acted on once: [perform] runs, then the outcome is
+/// written after the take, retried until the logbook answers. The take is
+/// marked as being acted on before [perform] is called, never after.
+///
+/// What a take's answer means:
+/// - written, or already recorded (the same bytes, so this process's
+///   earlier send landed and its answer was lost): act.
+/// - not the tip: another take or the flight director's outcome came
+///   first. Drop it.
+/// - no answer, failed, or refused because the unit's driver process that
+///   took the chain is still alive: send again after a wait, until the
+///   allow is extended.
+/// - refused for a hole in the chain: sent again the same way, but only
+///   for [giveUpOnHoleAfter] of waits, then reported as
+///   [HoleNotHealed]. The hole is another entry whose stored bytes were
+///   lost, as by disk damage, and it heals when anyone holding them, such
+///   as a backup, sends them again: a send of the lost bytes themselves
+///   heals, and is never refused for a hole.
+/// - refused for any other reason: reported as [TakeRefused], and not sent
+///   again.
+///
+/// The subscription settles every answer that was lost or ambiguous: when a
+/// take with this process's nonce appears and this process hasn't acted on
+/// it, it acts. Only this process can have sent that take, and an accepted
+/// take is always this unit's to act on. So the order in which the logbook
+/// checks a retried take never decides whether it runs.
+///
+/// The standing duty, for the whole process: a take by this unit from
+/// another driver process, with nothing after it, is finished. A read is
+/// acted on again; anything else gets `StoppedPartway(done: null)` and is
+/// never acted on. This is safe whether or not that process has ended: the
+/// duty performs only reads, which change nothing, and "it may have run" is
+/// true even if the earlier process finishes and its own outcome loses the
+/// tip.
+final class DriverUnitTakeLoop<A, O extends Object> {
+  DriverUnitTakeLoop({
+    required this.entries,
+    required this.subscribe,
+    required this.write,
+    required this.perform,
+    this.wait = waitFor,
+    this.onProblem = writeProblemToStderr,
+    this.giveUpOnHoleAfter = const Duration(days: 1),
+  });
+
+  final ReadsAndWritesTakeEntries<A, O> entries;
+  final SubscribesToEntries subscribe;
+  final WritesEntry write;
+
+  /// Carries out an allowed action and says what became of it.
+  final Future<Outcome<O>> Function(A action) perform;
+
+  final Future<void> Function(Duration delay) wait;
+  final void Function(TakeLoopProblem problem) onProblem;
+
+  /// How long one take refused for a hole is sent again, counted in the
+  /// waits that followed a hole: the last is shortened to end on the limit.
+  /// A hole heals only when someone resends the lost bytes, which may never
+  /// happen. An outcome is sent again with no limit.
+  final Duration giveUpOnHoleAfter;
+
+  late final _loop = _TakeLoop<A, O, Never>(
+    entries: entries,
+    subscribe: subscribe,
+    write: write,
+    perform: (action, _) => perform(action),
+    preparer: null,
+    wait: wait,
+    onProblem: onProblem,
+    giveUpOnHoleAfter: giveUpOnHoleAfter,
+  );
+
+  /// This driver process's nonce, made here and never passed in: a take
+  /// carrying it is acted on, so a reused nonce would act on another
+  /// process's take.
+  TakeNonce get nonce => _loop.nonce;
+
+  /// How many chains the loop holds: allows not yet taken or ended, and
+  /// takes of this unit's without an outcome.
+  int get openChains => _loop.openChains;
+
+  /// Writes the serving entry, then subscribes, takes and finishes until
+  /// [close]. Throws [ServingRefused] when the logbook refuses the serving
+  /// entry, and [ReadRefused] when it refuses this unit's subscription,
+  /// which a retry would not change; any other [ReadFailure] is reported
+  /// and the loop subscribes again after a wait.
+  Future<void> run() => _loop.run();
+
+  /// Stops subscribing and stops every retry, then completes once nothing
+  /// is in flight. An action already being performed runs on, and its
+  /// outcome is tried once; one that doesn't land is the next driver
+  /// process's to finish, by its standing duty. A take that lands after
+  /// this is called is not acted on: it too is the next process's. A
+  /// process that exits on a signal awaits this before it exits. It never
+  /// throws: a failure in flight is reported where it happened ([run]
+  /// throws it, or the process ends on it).
+  Future<void> close() => _loop.close();
+}
+
+/// A [DriverUnitTakeLoop] that asks [preparer] about each allowed action
+/// before it first sends a take, as [PreparesTakes] describes, and hands
+/// [perform] what was prepared. Everything else is as [DriverUnitTakeLoop]
+/// does.
+///
+/// A take that lands is acted on with [ThisProcessTook], unless prepare
+/// answered [Refuse], when its outcome is written with no [perform]. The
+/// standing duty performs a read another process took with
+/// [EarlierProcessTook], and never prepares for it.
+final class PreparingDriverUnitTakeLoop<A, O extends Object, P extends Object> {
+  PreparingDriverUnitTakeLoop({
+    required this.entries,
+    required this.subscribe,
+    required this.write,
+    required this.preparer,
+    required this.perform,
+    this.wait = waitFor,
+    this.onProblem = writeProblemToStderr,
+    this.giveUpOnHoleAfter = const Duration(days: 1),
+  });
+
+  final ReadsAndWritesTakeEntries<A, O> entries;
+  final SubscribesToEntries subscribe;
+  final WritesEntry write;
+  final PreparesTakes<A, P> preparer;
+
+  /// Carries out an allowed action, given who took it, and says what became
+  /// of it.
+  final Future<Outcome<O>> Function(A action, WhoTook<P> taken) perform;
+
+  final Future<void> Function(Duration delay) wait;
+  final void Function(TakeLoopProblem problem) onProblem;
+
+  /// As [DriverUnitTakeLoop.giveUpOnHoleAfter].
+  final Duration giveUpOnHoleAfter;
+
+  late final _loop = _TakeLoop<A, O, P>(
+    entries: entries,
+    subscribe: subscribe,
+    write: write,
+    // The loop hands a preparing perform a WhoTook every time.
+    perform: (action, taken) => perform(action, taken!),
+    preparer: preparer,
+    wait: wait,
+    onProblem: onProblem,
+    giveUpOnHoleAfter: giveUpOnHoleAfter,
+  );
+
+  /// As [DriverUnitTakeLoop.nonce].
+  TakeNonce get nonce => _loop.nonce;
+
+  /// As [DriverUnitTakeLoop.openChains].
+  int get openChains => _loop.openChains;
+
+  /// As [DriverUnitTakeLoop.run].
+  Future<void> run() => _loop.run();
+
+  /// As [DriverUnitTakeLoop.close], and then releases every prepared value
+  /// still held.
+  Future<void> close() => _loop.close();
 }
