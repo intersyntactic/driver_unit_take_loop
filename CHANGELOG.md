@@ -13,7 +13,7 @@
   `ModelDriver.named` is `ModelDriver.declared`, for a name already known
   to be a model driver's.
 - Moved to is_logbook_vocabulary ^0.12.0, is_logbook_client ^0.17.0,
-  is_outcome_vocabulary ^0.6.0 and is_program_request_vocabulary ^0.8.1.
+  is_outcome_vocabulary ^0.6.0 and is_program_request_vocabulary ^0.9.0.
 
 ## 0.10.0
 
