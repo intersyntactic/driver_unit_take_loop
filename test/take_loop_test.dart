@@ -7,8 +7,7 @@ import 'package:checked_json/checked_json.dart'
     show JsonFieldException, JsonValue;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/service.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
@@ -177,7 +176,7 @@ void main() {
     // Unix socket paths are short (about 104 bytes on macOS).
     dir = Directory('/tmp').createTempSync('at');
     service = await LogbookService.start(
-      Logbook.open(Directory('${dir.path}/j')..createSync())!,
+      LogbookService.openRecord(Directory('${dir.path}/j')..createSync())!,
       // A take follows a decision; an outcome follows a take, or the
       // decision itself when the flight director ends it untaken.
       SenderTable.parse(

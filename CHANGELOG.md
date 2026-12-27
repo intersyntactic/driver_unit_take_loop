@@ -8,7 +8,12 @@
   other value is refused.
 - `PreparingDriverUnitTakeLoop`, as 0.9.2 has it, now on the main line. It
   takes `onCaughtUp`, as `DriverUnitTakeLoop` does.
-- Moved to is_program_request_vocabulary ^0.8.1.
+- Breaking: `Driver`, `FileDriver`, `ProgramDriver`, `WebDriver` and
+  `ModelDriver` are in is_driver_vocabulary, and not exported here. There,
+  `ModelDriver.named` is `ModelDriver.declared`, for a name already known
+  to be a model driver's.
+- Moved to is_logbook_vocabulary ^0.12.0, is_logbook_client ^0.17.0,
+  is_outcome_vocabulary ^0.6.0 and is_program_request_vocabulary ^0.8.1.
 
 ## 0.10.0
 
