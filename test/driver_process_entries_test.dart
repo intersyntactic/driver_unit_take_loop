@@ -96,6 +96,54 @@ void main() {
     );
   });
 
+  test('a serving says it streams model text with a key, and says it does '
+      'not by leaving the key out', () {
+    final modelDriver = DriverName.parse('chat-gpt-driver')!;
+    OtherDriverProcessServing readBack(OtherDriverProcessServing serving) =>
+        switch (DriverProcessServing.fromEntryBody(serving.toEntryBody())) {
+          final OtherDriverProcessServing other => other,
+          ProgramDriverProcessServing() => fail('read as a program driver'),
+        };
+
+    final streams = OtherDriverProcessServing.of(
+      modelDriver,
+      run,
+      streamsModelText: true,
+    )!;
+    expect(
+      jsonEncode(streams.toJson()),
+      jsonEncode({'run': run.id, 'streamsModelText': true}),
+    );
+    expect(readBack(streams).streamsModelText, isTrue);
+
+    final plain = OtherDriverProcessServing.of(modelDriver, run)!;
+    expect(jsonEncode(plain.toJson()), jsonEncode({'run': run.id}));
+    expect(readBack(plain).streamsModelText, isFalse);
+
+    for (final notTrue in [false, null, 'true', 1]) {
+      expect(
+        () => DriverProcessServing.fromJson(
+          modelDriver,
+          JsonObject.of({'run': run.id, 'streamsModelText': notTrue}),
+        ),
+        refusedAt('serving.streamsModelText'),
+        reason: '$notTrue',
+      );
+    }
+    expect(
+      () => DriverProcessServing.fromJson(
+        programDriver3,
+        JsonObject.of({
+          'run': run.id,
+          'installedPrograms': <String>[],
+          'programsFolder': folder.toJson(),
+          'streamsModelText': true,
+        }),
+      ),
+      refusedAt('serving: carries a key not expected here'),
+    );
+  });
+
   test("a suit's program driver serves only with its installed programs, "
       'chosen by the driver line alone', () {
     expect(OtherDriverProcessServing.of(programDriver3, run), isNull);

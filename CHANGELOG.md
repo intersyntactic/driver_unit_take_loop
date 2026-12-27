@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+- `OtherDriverProcessServing.streamsModelText`: whether a model driver's
+  process can write a call's text in pieces while the call is answering.
+  Written as `"streamsModelText": true`, and left out when it can't; any
+  other value is refused.
+- `PreparingDriverUnitTakeLoop`, as 0.9.2 has it, now on the main line. It
+  takes `onCaughtUp`, as `DriverUnitTakeLoop` does.
+- Moved to is_program_request_vocabulary ^0.8.1.
+
 ## 0.10.0
 
 - Breaking: a subscription that ends with no failure, as when the

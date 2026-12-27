@@ -292,8 +292,18 @@ sealed class DriverProcessServing {
     final run = _runFromJson(json, field);
     final user = ProgramDriver.named(driver)?.user;
     if (user == null) {
-      _exactly(field, json, const {'run'});
-      return OtherDriverProcessServing._(driver, run);
+      _exactly(field, json, const {'run', 'streamsModelText'});
+      final streamsModelText = json.has('streamsModelText');
+      if (streamsModelText && !json.boolean('streamsModelText')) {
+        throw FormatException(
+          '$field.streamsModelText: not true, the only value it is written as',
+        );
+      }
+      return OtherDriverProcessServing._(
+        driver,
+        run,
+        streamsModelText: streamsModelText,
+      );
     }
     _exactly(field, json, const {'run', 'installedPrograms', 'programsFolder'});
     return ProgramDriverProcessServing(
@@ -315,13 +325,24 @@ sealed class DriverProcessServing {
 /// the unit's configuration names it once for both the process and its
 /// stop hook.
 final class OtherDriverProcessServing extends DriverProcessServing {
-  const OtherDriverProcessServing._(this.driver, this.run);
+  const OtherDriverProcessServing._(
+    this.driver,
+    this.run, {
+    required this.streamsModelText,
+  });
 
   /// [run] serving [driver]; null when [driver] is a suit's program driver, which
   /// only a [ProgramDriverProcessServing], with its installed programs, may serve.
-  static OtherDriverProcessServing? of(DriverName driver, UnitRun run) =>
-      ProgramDriver.named(driver) == null
-      ? OtherDriverProcessServing._(driver, run)
+  static OtherDriverProcessServing? of(
+    DriverName driver,
+    UnitRun run, {
+    bool streamsModelText = false,
+  }) => ProgramDriver.named(driver) == null
+      ? OtherDriverProcessServing._(
+          driver,
+          run,
+          streamsModelText: streamsModelText,
+        )
       : null;
 
   @override
@@ -330,8 +351,19 @@ final class OtherDriverProcessServing extends DriverProcessServing {
   @override
   final UnitRun run;
 
+  /// Whether this process can write a model call's text in pieces while the
+  /// call is still answering. The driver's own claim, which means something
+  /// only from a model driver. The flight director reads it when it decides,
+  /// before any process takes the call, so it grants nothing by itself: a
+  /// process streams only when the allow it took carries a stream grant.
+  /// Written only when true.
+  final bool streamsModelText;
+
   @override
-  JsonObject toJson() => JsonObject.of({'run': run.id});
+  JsonObject toJson() => JsonObject.of({
+    'run': run.id,
+    if (streamsModelText) 'streamsModelText': true,
+  });
 }
 
 /// A process of a suit's program driver, running as [user], the programs its runner has
