@@ -134,11 +134,12 @@ final class Prepared {
 /// action and how many times it has been asked before; by default
 /// [Ready] with the next [Prepared].
 final class TestPreparer implements PreparesTakes<String, Prepared> {
-  TestPreparer(this.events, {this.answer});
+  TestPreparer(this.events, {this.answer, this.whileReleasing});
 
   final List<String> events;
   final FutureOr<Preparation<Prepared>?> Function(String action, int asked)?
   answer;
+  final Future<void> Function()? whileReleasing;
   var _asked = 0;
   var _made = 0;
 
@@ -150,8 +151,32 @@ final class TestPreparer implements PreparesTakes<String, Prepared> {
   }
 
   @override
-  Future<void> release(Prepared prepared) async =>
-      events.add('release ${prepared.n}');
+  Future<void> release(Prepared prepared) async {
+    events.add('release ${prepared.n}');
+    await whileReleasing?.call();
+  }
+}
+
+/// Throws from its first [prepare] before returning a future, as one that
+/// isn't `async` does, then prepares.
+final class ThrowsAtOnceThenPrepares
+    implements PreparesTakes<String, Prepared> {
+  ThrowsAtOnceThenPrepares(this.events);
+
+  final List<String> events;
+
+  @override
+  Future<Preparation<Prepared>> prepare(String action) {
+    if (events.isEmpty) {
+      events.add('threw');
+      throw const FileSystemException('gone');
+    }
+    events.add('prepared');
+    return Future.value(Ready(Prepared(1)));
+  }
+
+  @override
+  Future<void> release(Prepared prepared) async => events.add('released');
 }
 
 /// What one test loop did.
@@ -1274,6 +1299,7 @@ void main() {
       SubscribesToEntries? subscribe,
       Future<void> Function(Duration delay)? wait,
       Future<void> Function()? whilePerforming,
+      Future<void> Function()? whileReleasing,
       bool readsTakes = true,
     }) {
       final events = <String>[];
@@ -1286,7 +1312,11 @@ void main() {
           if (kind != servingKind) events.add('write $kind');
           return send(kind, body, previous: previous);
         },
-        preparer: TestPreparer(events, answer: answer),
+        preparer: TestPreparer(
+          events,
+          answer: answer,
+          whileReleasing: whileReleasing,
+        ),
         perform: (action, taken) async {
           events.add(switch (taken) {
             ThisProcessTook(:final prepared) =>
@@ -1596,6 +1626,59 @@ void main() {
       expect(t.events.where((e) => e.startsWith('prepare')), hasLength(2));
       expect(t.events, contains('perform write:post this 1'));
     });
+
+    test('prepare throwing before it returns a future: reported, then '
+        'prepared again', () async {
+      final events = <String>[];
+      final problems = <TakeLoopProblem>[];
+      final loop = PreparingDriverUnitTakeLoop<String, String, Prepared>(
+        entries: TestEntries('web-1'),
+        subscribe: reader.subscribe,
+        write: writer.write,
+        preparer: ThrowsAtOnceThenPrepares(events),
+        perform: (action, _) async => Ran('did $action'),
+        wait: noWait,
+        onProblem: problems.add,
+      );
+      preparingLoops.add(loop);
+      unawaited(loop.run());
+      final d = await record(decisionKind, 'allow web write:post');
+      final chain = await chainOf(d, 2);
+      expect(chain.map((e) => e.kind), [takeKind, outcomeKind]);
+      expect(problems.single, isA<PrepareFailed>());
+      expect(events, ['threw', 'prepared', 'released']);
+    });
+
+    test(
+      'a second close waits for what the first is still releasing',
+      () async {
+        final releasing = Completer<void>();
+        final released = Completer<void>();
+        final t = startPreparing(
+          'web-1',
+          write: refuseTakes,
+          whileReleasing: () {
+            releasing.complete();
+            return released.future;
+          },
+        );
+        await record(decisionKind, 'allow web write:post');
+        await eventually(
+          () async => t.problems.any((p) => p is TakeRefused),
+          'take refused',
+        );
+        final first = t.loop.close();
+        await releasing.future;
+        var secondClosed = false;
+        final second = t.loop.close().then((_) => secondClosed = true);
+        await settle();
+        expect(secondClosed, isFalse);
+        released.complete();
+        await first;
+        await second;
+        expect(t.events.where((e) => e.startsWith('release')), ['release 1']);
+      },
+    );
 
     test('close ends a prepare still running, and releases what it answers '
         'later', () async {

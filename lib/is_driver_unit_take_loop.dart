@@ -499,8 +499,10 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
   /// across retries.
   final _pauses = <Completer<void>>{};
 
-  /// Completes when the loop closes, ending a prepare still running.
-  final _closing = Completer<void>();
+  /// The prepares still running, each answered null by [close]. One
+  /// completer per prepare, dropped when it ends, so what it answered isn't
+  /// kept.
+  final _preparing = <Completer<Preparation<P>?>>{};
 
   /// Chains holding a [Ready] not yet released, dropped from [_chains] or
   /// not, so [close] releases every one.
@@ -606,15 +608,18 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
     await _subscription?.cancel();
     final ended = _ended;
     if (ended != null && !ended.isCompleted) ended.complete();
+    await _nothingInFlight();
+    // In flight too, so another close waits for them.
+    _holding.toList().forEach(_releaseLater);
+    await _nothingInFlight();
+  }
+
+  /// Completes once nothing is in flight, and never throws.
+  Future<void> _nothingInFlight() async {
     while (_inFlight.isNotEmpty) {
       await Future.wait([
         for (final work in _inFlight.toList())
           work.then<void>((_) {}, onError: (Object _) {}),
-      ]);
-    }
-    if (preparer != null) {
-      await Future.wait([
-        for (final chain in _holding.toList()) _release(chain),
       ]);
     }
   }
@@ -622,7 +627,9 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
   /// Marks the loop closed and ends every wait between retries.
   void _stop() {
     _closed = true;
-    if (!_closing.isCompleted) _closing.complete();
+    for (final answered in _preparing) {
+      if (!answered.isCompleted) answered.complete(null);
+    }
     for (final ended in _pauses) {
       if (!ended.isCompleted) ended.complete();
     }
@@ -808,22 +815,33 @@ final class _TakeLoop<A, O extends Object, P extends Object> {
     if (action == null) return false;
     var delay = _firstWait;
     while (!_closed && !chain.extended) {
-      final pending = preparer.prepare(action);
+      final answered = Completer<Preparation<P>?>();
+      _preparing.add(answered);
+      // Called through [Future.sync], so a throw before it returns a future
+      // is an answer too.
+      Future.sync(() => preparer.prepare(action))
+          .then(
+            (answer) => answered.isCompleted
+                ? _releaseLate(answer)
+                : answered.complete(answer),
+            onError: (Object e, StackTrace s) {
+              if (!answered.isCompleted) answered.completeError(e, s);
+            },
+          )
+          .ignore();
       final Preparation<P>? answer;
       try {
-        answer = await Future.any([
-          pending,
-          _closing.future.then<Preparation<P>?>((_) => null),
-        ]);
+        answer = await answered.future;
       } on Exception catch (e) {
         onProblem(PrepareFailed(decision, e));
         await _pause(delay);
         delay = _next(delay);
         continue;
+      } finally {
+        _preparing.remove(answered);
       }
       switch (answer) {
         case null:
-          pending.then(_releaseLate, onError: (Object _) {}).ignore();
           return false;
         case Ready():
           chain.preparation = answer;

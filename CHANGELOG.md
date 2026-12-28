@@ -8,6 +8,11 @@
   other value is refused.
 - `PreparingDriverUnitTakeLoop`, as 0.9.2 has it, now on the main line. It
   takes `onCaughtUp`, as `DriverUnitTakeLoop` does.
+- Fixed since 0.9.2, in `PreparingDriverUnitTakeLoop`: a `prepare` that
+  throws before returning a future is reported and asked again, and no
+  longer ends the process; what `prepare` answered is no longer kept in
+  memory until close; and a second `close` waits for the values the first
+  is still releasing.
 - Breaking: `Driver`, `FileDriver`, `ProgramDriver`, `WebDriver` and
   `ModelDriver` are in is_driver_vocabulary, and not exported here. There,
   `ModelDriver.named` is `ModelDriver.declared`, for a name already known
