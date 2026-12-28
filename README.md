@@ -133,7 +133,7 @@ even if the earlier process finishes and its own outcome loses the tip.
 
 ## Status
 
-This package doesn't depend on is_airlock_api. The driver-process entry
-types live here, and every other body lives in each driver's
-`ReadsAndWritesTakeEntries`. It is tested against a real
-is_logbook service with test bodies.
+The driver-process entry types live here, `Driver` and its cases in
+is_driver_vocabulary, and every other body in each driver's
+`ReadsAndWritesTakeEntries`. It is tested against a real is_logbook_service
+with test bodies.

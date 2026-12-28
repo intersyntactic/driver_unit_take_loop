@@ -4,8 +4,7 @@ import 'dart:io';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart'
     show DriverProcessStopped, ServiceResult, UnitRun;
 import 'package:is_driver_unit_take_loop/driver_process_stopped.dart';
-import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/service.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show DriverName, Kind;
@@ -27,7 +26,7 @@ void main() {
     // Unix socket paths are short (about 104 bytes on macOS).
     dir = Directory('/tmp').createTempSync('st');
     service = await LogbookService.start(
-      Logbook.open(Directory('${dir.path}/j')..createSync())!,
+      LogbookService.openRecord(Directory('${dir.path}/j')..createSync())!,
       SenderTable.parse(
         utf8.encode(
           '$me driver-process-stopped\n'

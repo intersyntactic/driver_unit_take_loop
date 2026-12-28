@@ -2,8 +2,8 @@
 // allow, a driver user's `take`, and its `outcome-of-proposed-action`,
 // through a real logbook service whose sender table has no `extends:` line
 // for any of them. Who sends, and the driver process each take comes from,
-// are what the kernel would say, read from a fake as is_logbook's own tests
-// do.
+// are what the kernel would say, read from a fake as
+// is_logbook_service's own tests do.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -14,8 +14,7 @@ import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart'
     show DriverVersion;
-import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/service.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
@@ -176,7 +175,7 @@ void main() {
 
   Future<void> startService() async {
     service = await LogbookService.start(
-      Logbook.open(Directory('${dir.path}/j'))!,
+      LogbookService.openRecord(Directory('${dir.path}/j'))!,
       SenderTable.parse(
         bytesOf(table),
         uidOf: (name) => UserId.parse(int.parse(name)),

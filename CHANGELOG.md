@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.0
+
+- `OtherDriverProcessServing.streamsModelText`: whether a model driver's
+  process can write a call's text in pieces while the call is answering.
+  Written as `"streamsModelText": true`, and left out when it can't; any
+  other value is refused.
+- `PreparingDriverUnitTakeLoop`, as 0.9.2 has it, now on the main line. It
+  takes `onCaughtUp`, as `DriverUnitTakeLoop` does.
+- Fixed since 0.9.2, in `PreparingDriverUnitTakeLoop`: a `prepare` that
+  throws before returning a future is reported and asked again, and no
+  longer ends the process; what `prepare` answered is no longer kept in
+  memory until close; and a second `close` waits for the values the first
+  is still releasing.
+- Breaking: `Driver`, `FileDriver`, `ProgramDriver`, `WebDriver` and
+  `ModelDriver` are in is_driver_vocabulary, and not exported here. There,
+  `ModelDriver.named` is `ModelDriver.declared`, for a name already known
+  to be a model driver's.
+- Moved to is_logbook_vocabulary ^0.12.0, is_logbook_client ^0.17.0,
+  is_outcome_vocabulary ^0.6.0 and is_program_request_vocabulary ^0.9.0.
+
 ## 0.10.0
 
 - Breaking: a subscription that ends with no failure, as when the
@@ -13,6 +33,38 @@
   proof the logbook is serving the unit again. Its default,
   `writeCaughtUpToStderr`, writes `caught up after <hex>`, so the journal
   shows each reconnect's end and its recovery with no driver code.
+
+## 0.9.2
+
+- `PreparingDriverUnitTakeLoop<A, O, P>`, a take loop that asks a
+  `PreparesTakes<A, P>` about each allowed action before it first sends
+  the take. `prepare` answers `Ready(prepared)` (take, then perform with
+  it), `NotYet(why)` (leave the allow untaken, prepare again after a
+  wait) or `Refuse(why)` (take, write `NothingRan(why)`, never perform).
+  A take that lands shows the allow's trajectory was open after the
+  value was prepared.
+- `perform` gets a `WhoTook<P>`: `ThisProcessTook(prepared)`, or
+  `EarlierProcessTook()` for the standing duty's rerun of a read, which
+  is never prepared for.
+- The prepared value is held on the chain across every retry of the take
+  and released once by the loop: when the action has been performed,
+  before its outcome is written; when the allow is extended by anything
+  but this process's take; when the take is refused because the
+  trajectory closed, its mission ended or the allow expired; or at close.
+  A take refused for anything else, or given up at a hole, keeps it,
+  since an earlier send may have landed.
+- An exception from `prepare` is reported as `PrepareFailed` and prepare
+  is asked again after a wait. Closing ends a prepare still running and
+  releases a `Ready` it answers later.
+- New problems: `PrepareFailed`, `NotYetPrepared`, `ReleaseFailed`.
+- `DriverUnitTakeLoop<A, O>` is unchanged: a unit with nothing to prepare
+  sends, acts and writes exactly as in 0.9.1.
+
+## 0.9.1
+
+- Moved to is_program_request_vocabulary ^0.8.0, on the 0.9 line, so
+  r4.1's drivers resolve. The loop reads only its `ProgramName` and
+  `ProgramsFolder`, which 0.8.0 leaves unchanged, so nothing else changes.
 
 ## 0.9.0
 

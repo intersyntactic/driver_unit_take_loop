@@ -2,12 +2,14 @@ import 'dart:convert' show jsonEncode, utf8;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:checked_json/checked_json.dart';
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart'
+    show ProgramDriver;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show DriverHeadedBody, DriverName, Kind;
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart'
     show NothingRan;
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
-    show FileDriverUser, ProgramDriverUser, Suit;
+    show ProgramDriverUser, Suit;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart'
     show ProgramName, ProgramsFolder;
 
@@ -137,106 +139,6 @@ final class UnrecognisedServiceResult extends ServiceResult {
   int get hashCode => wire.hashCode;
 }
 
-/// A driver an allow is addressed to, by what it serves, so an
-/// allow's case fixes which kind of driver takes it. A driver's name is the OS
-/// user of the driver unit that serves it.
-sealed class Driver {
-  const Driver();
-
-  /// This driver's name, as an allow's driver line writes it.
-  DriverName get name;
-
-  @override
-  bool operator ==(Object other) => other is Driver && other.name == name;
-
-  @override
-  int get hashCode => name.hashCode;
-
-  @override
-  String toString() => name.name;
-}
-
-/// The driver that serves one suit's files, reads and writes, as its OS
-/// [user].
-final class FileDriver extends Driver {
-  const FileDriver(this.user);
-
-  /// [name] as a file driver; null unless it is one.
-  static FileDriver? named(DriverName name) =>
-      switch (FileDriverUser.parse(name.name)) {
-        final user? => FileDriver(user),
-        null => null,
-      };
-
-  final FileDriverUser user;
-
-  /// The suit whose files it serves.
-  Suit get suit => user.suit;
-
-  @override
-  DriverName get name => _driverNamed(user.name);
-}
-
-/// The driver that serves one suit's programs, starts, as its OS [user].
-/// The flight director addresses a program action from the proposal's
-/// suit through this, never from an entry a driver wrote.
-final class ProgramDriver extends Driver {
-  const ProgramDriver(this.user);
-
-  /// [name] as a program driver; null unless it is one.
-  static ProgramDriver? named(DriverName name) =>
-      switch (ProgramDriverUser.parse(name.name)) {
-        final user? => ProgramDriver(user),
-        null => null,
-      };
-
-  final ProgramDriverUser user;
-
-  /// The suit whose programs it starts.
-  Suit get suit => user.suit;
-
-  @override
-  DriverName get name => _driverNamed(user.name);
-}
-
-/// A driver user's [name] as the driver's name, which is the same text.
-DriverName _driverNamed(String name) =>
-    DriverName.parse(name)!; // a driver user's name is a driver name's letters
-
-/// The one driver that serves web requests and fetches, for every suit: one
-/// driver sends both, since a fetch is a GET that keeps its body.
-final class WebDriver extends Driver {
-  const WebDriver._();
-
-  static const web = WebDriver._();
-
-  /// [name] as the web driver; null unless it is its name.
-  static WebDriver? named(DriverName name) => name == web.name ? web : null;
-
-  @override
-  DriverName get name => DriverName.parse('web-driver')!; // a name's letters
-}
-
-/// The model driver a model call's sign-in maps to, shared
-/// across suits. Which sign-in maps to which driver is deployment data,
-/// handed to the flight director when it decides, so its name is not fixed
-/// here.
-final class ModelDriver extends Driver {
-  const ModelDriver._(this.name);
-
-  /// [name] as a model driver; null when it names a file, program or
-  /// web driver, which no model call is addressed to.
-  static ModelDriver? named(DriverName name) =>
-      FileDriver.named(name) == null &&
-          ProgramDriver.named(name) == null &&
-          WebDriver.named(name) == null
-      ? ModelDriver._(name)
-      : null;
-
-  @override
-  final DriverName name;
-}
-
 /// A driver process, one run of a driver unit, started serving: written by
 /// the process once its own start checks pass, then it subscribes. Its
 /// driver is serving from this entry until a [DriverProcessStopped] with
@@ -292,8 +194,18 @@ sealed class DriverProcessServing {
     final run = _runFromJson(json, field);
     final user = ProgramDriver.named(driver)?.user;
     if (user == null) {
-      _exactly(field, json, const {'run'});
-      return OtherDriverProcessServing._(driver, run);
+      _exactly(field, json, const {'run', 'streamsModelText'});
+      final streamsModelText = json.has('streamsModelText');
+      if (streamsModelText && !json.boolean('streamsModelText')) {
+        throw FormatException(
+          '$field.streamsModelText: not true, the only value it is written as',
+        );
+      }
+      return OtherDriverProcessServing._(
+        driver,
+        run,
+        streamsModelText: streamsModelText,
+      );
     }
     _exactly(field, json, const {'run', 'installedPrograms', 'programsFolder'});
     return ProgramDriverProcessServing(
@@ -315,13 +227,24 @@ sealed class DriverProcessServing {
 /// the unit's configuration names it once for both the process and its
 /// stop hook.
 final class OtherDriverProcessServing extends DriverProcessServing {
-  const OtherDriverProcessServing._(this.driver, this.run);
+  const OtherDriverProcessServing._(
+    this.driver,
+    this.run, {
+    required this.streamsModelText,
+  });
 
   /// [run] serving [driver]; null when [driver] is a suit's program driver, which
   /// only a [ProgramDriverProcessServing], with its installed programs, may serve.
-  static OtherDriverProcessServing? of(DriverName driver, UnitRun run) =>
-      ProgramDriver.named(driver) == null
-      ? OtherDriverProcessServing._(driver, run)
+  static OtherDriverProcessServing? of(
+    DriverName driver,
+    UnitRun run, {
+    bool streamsModelText = false,
+  }) => ProgramDriver.named(driver) == null
+      ? OtherDriverProcessServing._(
+          driver,
+          run,
+          streamsModelText: streamsModelText,
+        )
       : null;
 
   @override
@@ -330,8 +253,19 @@ final class OtherDriverProcessServing extends DriverProcessServing {
   @override
   final UnitRun run;
 
+  /// Whether this process can write a model call's text in pieces while the
+  /// call is still answering. The driver's own claim, which means something
+  /// only from a model driver. The flight director reads it when it decides,
+  /// before any process takes the call, so it grants nothing by itself: a
+  /// process streams only when the allow it took carries a stream grant.
+  /// Written only when true.
+  final bool streamsModelText;
+
   @override
-  JsonObject toJson() => JsonObject.of({'run': run.id});
+  JsonObject toJson() => JsonObject.of({
+    'run': run.id,
+    if (streamsModelText) 'streamsModelText': true,
+  });
 }
 
 /// A process of a suit's program driver, running as [user], the programs its runner has

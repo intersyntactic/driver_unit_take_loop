@@ -3,10 +3,11 @@ import 'dart:typed_data';
 
 import 'package:checked_json/checked_json.dart';
 import 'package:is_driver_unit_take_loop/is_driver_unit_take_loop.dart';
+import 'package:is_driver_vocabulary/is_driver_vocabulary.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_outcome_vocabulary/is_outcome_vocabulary.dart';
 import 'package:is_trajectory_os_user_vocabulary/is_trajectory_os_user_vocabulary.dart'
-    show Agency, FileDriverUser, NumberedSuit, OneUser, ProgramDriverUser;
+    show NumberedSuit, ProgramDriverUser;
 import 'package:is_program_request_vocabulary/is_program_request_vocabulary.dart';
 import 'package:test/test.dart';
 
@@ -40,23 +41,6 @@ void main() {
     expect(UnitRun.fromEnvironment({'INVOCATION_ID': run.id}), run);
     expect(UnitRun.fromEnvironment({}), isNull);
     expect(UnitRun.fromEnvironment({'INVOCATION_ID': 'not one'}), isNull);
-  });
-
-  test("a suit's program and file drivers are named for their OS users, "
-      'agency first, and read back to their suits', () {
-    final fileDriver3 = FileDriver(FileDriverUser.of(suit3)).name;
-    expect(programDriver3.name, 'enspyr-program-driver-suit-3');
-    expect(fileDriver3.name, 'enspyr-file-driver-suit-3');
-    expect(ProgramDriver.named(programDriver3)?.suit, suit3);
-    expect(FileDriver.named(fileDriver3)?.suit, suit3);
-    final rootProgram = ProgramDriver(
-      ProgramDriverUser.ofRoot(Agency.parse('hart')!),
-    );
-    expect(rootProgram.name.name, 'hart-program-driver-root');
-    expect(ProgramDriver.named(rootProgram.name)?.suit, OneUser.root);
-    expect(ProgramDriver.named(webDriver), isNull);
-    expect(ProgramDriver.named(fileDriver3), isNull);
-    expect(FileDriver.named(programDriver3), isNull);
   });
 
   test('serving reads back as written, the driver only from its line', () {
@@ -93,6 +77,54 @@ void main() {
         installedPrograms: {git},
       ).toJson().containsKey('suit'),
       isFalse,
+    );
+  });
+
+  test('a serving says it streams model text with a key, and says it does '
+      'not by leaving the key out', () {
+    final modelDriver = DriverName.parse('chat-gpt-driver')!;
+    OtherDriverProcessServing readBack(OtherDriverProcessServing serving) =>
+        switch (DriverProcessServing.fromEntryBody(serving.toEntryBody())) {
+          final OtherDriverProcessServing other => other,
+          ProgramDriverProcessServing() => fail('read as a program driver'),
+        };
+
+    final streams = OtherDriverProcessServing.of(
+      modelDriver,
+      run,
+      streamsModelText: true,
+    )!;
+    expect(
+      jsonEncode(streams.toJson()),
+      jsonEncode({'run': run.id, 'streamsModelText': true}),
+    );
+    expect(readBack(streams).streamsModelText, isTrue);
+
+    final plain = OtherDriverProcessServing.of(modelDriver, run)!;
+    expect(jsonEncode(plain.toJson()), jsonEncode({'run': run.id}));
+    expect(readBack(plain).streamsModelText, isFalse);
+
+    for (final notTrue in [false, null, 'true', 1]) {
+      expect(
+        () => DriverProcessServing.fromJson(
+          modelDriver,
+          JsonObject.of({'run': run.id, 'streamsModelText': notTrue}),
+        ),
+        refusedAt('serving.streamsModelText'),
+        reason: '$notTrue',
+      );
+    }
+    expect(
+      () => DriverProcessServing.fromJson(
+        programDriver3,
+        JsonObject.of({
+          'run': run.id,
+          'installedPrograms': <String>[],
+          'programsFolder': folder.toJson(),
+          'streamsModelText': true,
+        }),
+      ),
+      refusedAt('serving: carries a key not expected here'),
     );
   });
 
